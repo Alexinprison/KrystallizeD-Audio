@@ -19,6 +19,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
 from krystallized import __version__
+from tools.fetch_models import check_models as verify_models
 
 PRODUCT = "KrystallizeD Audio"
 EXE = PRODUCT + ".exe"
@@ -32,7 +33,7 @@ SCREENSHOTS = (
 )
 VIDEO = "Freestyle.mp4"
 QUICKSTART = "快速上手.md"
-IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store")
+IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store", "*.onnx.*.part")
 
 
 def windows_guide() -> str:
@@ -83,6 +84,7 @@ def check_release(folder: Path) -> None:
     from tools.portable_runtime import verify_runtime
     verify_launcher(folder / EXE, __version__)
     verify_runtime(folder / "runtime")
+    verify_models(folder / "app/krystallized/models")
     for item in ("app/launch.py", "app/krystallized/studio.py", "README.md",
                  "app/krystallized/assets/preview.npz",
                  "runtime/Qt-LGPL-3.txt", "runtime/FFmpeg-GPL-3.txt", "runtime/NOTICE.md"):
@@ -90,7 +92,7 @@ def check_release(folder: Path) -> None:
             raise FileNotFoundError(item)
     for asset in ("assets", "models", "fonts"):
         for src in (ROOT / "krystallized" / asset).rglob("*"):
-            if src.is_file() and "__pycache__" not in src.parts:
+            if src.is_file() and "__pycache__" not in src.parts and not src.match("*.onnx.*.part"):
                 copy = folder / "app" / src.relative_to(ROOT)
                 if copy.stat().st_size != src.stat().st_size:
                     raise ValueError(f"文件不完整 {copy}")
@@ -100,12 +102,8 @@ def check_release(folder: Path) -> None:
 
 
 def check_models() -> None:
-    """Reject missing LFS objects before downloading a toolchain or rendering."""
-    folder = ROOT / "krystallized/models"
-    for name in ("beat_this_small0.onnx", "logmel.onnx", "htdemucs_ft_drums_fp16weights.onnx"):
-        path = folder / name
-        if not path.is_file() or path.stat().st_size < 1024:
-            raise ValueError(f"模型 {name} 缺失或只有指针。请在仓库根目录运行 git lfs pull。")
+    """Fail before downloading a toolchain or rendering with incomplete weights."""
+    verify_models(ROOT / "krystallized/models")
 
 
 def prepare_examples(folder: Path, sample_video: Path | None) -> None:

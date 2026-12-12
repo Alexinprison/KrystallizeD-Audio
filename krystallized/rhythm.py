@@ -171,7 +171,7 @@ def _sessions():
     opts.log_severity_level=3
     root=Path(__file__).with_name("models")
     if not all((root/(key+".onnx")).is_file() for key in ("logmel","beat_this_small0")):
-        raise FileNotFoundError("未安装离线节拍模型。")
+        raise FileNotFoundError("未安装离线节拍模型。请在源码目录运行 python tools/fetch_models.py。")
     return tuple(ort.InferenceSession(str(root/(key+".onnx")),opts,providers=["CPUExecutionProvider"])
                  for key in ("logmel","beat_this_small0"))
 

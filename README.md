@@ -2,15 +2,17 @@
 
 一款在本地运行的音乐可视化编辑器。导入歌曲后，可以让频谱、封面、文字和光效随音乐变化，再把画面和原曲一起导出为 MP4。
 
-[Windows 使用说明](docs/windows.md) · [示例快速上手](examples/README.md) · [命令行与构建](docs/development.md)
+[**下载 Windows x64 便携版 4.3.1**](https://github.com/Alexinprison/KrystallizeD-Audio/releases/download/v4.3.1/KrystallizeD-Audio-4.3.1-Windows-x64.zip) · [Windows 使用说明](docs/windows.md) · [示例快速上手](examples/README.md) · [命令行与构建](docs/development.md)
 
 ![KrystallizeD Audio 4.3 工作区](docs/images/studio4.png)
 
-## 我拿到的是 Windows 便携版，怎么启动？
+## Windows 上怎么下载和启动？
 
-打开完整的 **4.3** 文件夹，双击 `KrystallizeD Audio.exe`。无需安装 Python 或运行 BAT。移动或分享时，请保留旁边的 `app`、`runtime` 和 `examples` 文件夹。
+1. 在 [v4.3.1 发布页](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/v4.3.1)下载 `KrystallizeD-Audio-4.3.1-Windows-x64.zip`。GitHub 自动生成的 `Source code` 仅供开发使用。
+2. 右键选择「全部解压」，打开 `KrystallizeD Audio 4.3.1` 文件夹，双击 `KrystallizeD Audio.exe`。
+3. 移动或分享时，请保留旁边的 `app`、`runtime` 和 `examples` 文件夹。包内已有三份模型，可离线运行，无需安装 Python 或运行 BAT。
 
-GitHub 仓库提供源码。下载源码后如需生成 Windows 便携版，请参阅[构建步骤](docs/development.md#构建-windows-便携目录)。
+**4.3.1 更新** 修复了 Windows 临时目录使用短路径时模板图片可能失效的问题。现在可以将模板和同目录的图片一起移到新位置。源码所需的模型可从 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 单独下载。
 
 ## 第一次打开可以试什么？
 
@@ -34,34 +36,35 @@ GitHub 仓库提供源码。下载源码后如需生成 Windows 便携版，请�
 
 ## 怎样从源码运行？
 
-准备 Git、[Git LFS](https://git-lfs.com/) 和 Python 3.10 以上版本，推荐 Python 3.12。首次克隆时取回三个离线音频模型。
+准备 Git 和 Python 3.10 以上版本，推荐 Python 3.12。
 
 ```sh
-git lfs install
 git clone https://github.com/Alexinprison/KrystallizeD-Audio.git
 cd KrystallizeD-Audio
-git lfs pull
 ```
 
-在 Windows 中运行 `scripts\run.bat`，在 Linux 或 macOS 中运行 `./scripts/run.sh`。脚本会在项目目录创建虚拟环境并安装依赖。已有虚拟环境时，也可以直接运行以下命令。
+在 Windows 中运行 `scripts\run.bat`，在 Linux 或 macOS 中运行 `./scripts/run.sh`。脚本会在项目目录创建虚拟环境、安装依赖并从 GitHub Releases 下载缺少的模型。已有虚拟环境时，也可以直接运行以下命令。
 
 ```sh
 python -m pip install -r requirements.txt
+python tools/fetch_models.py
 python -m krystallized
 ```
 
-如果模型文件只有一百多字节，说明本地只有 Git LFS 指针。请在克隆的仓库中运行 `git lfs pull`，再按[模型清单](krystallized/models/README.md)核对文件。完整模型就绪后，音频分析和鼓组分离均在本机完成。
+### 怎样离线准备模型？
+
+在联网设备上下载 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 的三个 `.onnx` 文件，按原名放入 `krystallized/models/`，运行 `python tools/fetch_models.py --check` 离线核对 [SHA-256](krystallized/models/README.md)。启动脚本会复用校验通过的文件。音频分析和鼓组分离均在本机完成。
 
 ## 仓库里有什么？
 
 | 目录 | 内容 |
 | --- | --- |
-| [krystallized/](krystallized/) | 编辑器、音频分析、渲染与导出，以及程序使用的素材、字体和模型 |
+| [krystallized/](krystallized/) | 编辑器、音频分析、渲染与导出，以及程序使用的素材、字体和模型清单 |
 | [examples/](examples/) | 镜头 MIDI、画面模板、手绘节拍图和测试音频 |
 | [docs/](docs/) | Windows 使用说明、开发文档和界面截图 |
 | [scripts/](scripts/) | 从源码启动和执行自检的入口 |
 | [tests/](tests/) | 音频、界面、模板、视频和打包回归测试 |
-| [tools/](tools/) | Windows 构建、示例生成和节拍评测工具 |
+| [tools/](tools/) | 模型下载、Windows 构建、示例生成和节拍评测工具 |
 
 运行 `python scripts/verify.py` 执行完整自检，需要图形桌面和 Tk。生成的成片、构建文件和本地验收记录不随源码提交。
 

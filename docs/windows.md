@@ -1,10 +1,12 @@
-# KrystallizeD Audio 4.3 · Windows 使用说明
+# KrystallizeD Audio 4.3.1 · Windows 使用说明
 
-**打开 4.3 文件夹，双击 `KrystallizeD Audio.exe`。** 也可以把歌曲拖到这个图标上。适用于 Windows x64，可离线使用，无需安装 Python、配置环境或运行 BAT。直接启动会打开 Mameyudoufu 的《ToiletCard》和配套鼓轨。按空格从头播放，听到的是原曲。
+从 [v4.3.1 发布页](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/v4.3.1) 下载 `KrystallizeD-Audio-4.3.1-Windows-x64.zip`，右键选择「全部解压」。离线音频模型已随包提供。
+
+**打开解压后的 `KrystallizeD Audio 4.3.1` 文件夹，双击 `KrystallizeD Audio.exe`。** 也可以把歌曲拖到这个图标上。适用于 Windows x64，可离线使用，无需安装 Python、配置环境或运行 BAT。直接启动会打开 Mameyudoufu 的《ToiletCard》和配套鼓轨。按空格从头播放，听到的是原曲。
 
 4.3 新增 **Trigger · MIDI**。按 `Ctrl+M`，点「镜头推进曲线」，就能在鼓轨和 MIDI 两种模式之间切换。想直接体验，选「Trigger · MIDI → 选择 MIDI…」，打开 [Camera.mid](../examples/Camera.mid)，点「应用」。
 
-**移动或分享时请复制整个 4.3 文件夹。** 如果想从桌面启动，可右键点击 EXE，选择「显示更多选项 → 发送到 → 桌面快捷方式」。
+**移动或分享时请复制整个 4.3.1 文件夹。** 如果想从桌面启动，可右键点击 EXE，选择「显示更多选项 → 发送到 → 桌面快捷方式」。
 
 | 文件或目录 | 用途 |
 | --- | --- |

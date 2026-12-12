@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [Windows 使用说明](windows.md) · [示例快速上手](../examples/README.md)
 
-以下命令都在仓库根目录运行。首次使用请按项目首页的步骤安装 Git LFS 和 Python 依赖。用 `git lfs ls-files` 查看三个模型，文件名前的星号表示工作区里有实际模型。若显示短横线，请先运行 `git lfs pull`。
+以下命令都在仓库根目录运行。首次使用请按[项目首页](../README.md#怎样从源码运行)安装 Python 依赖，运行 `python tools/fetch_models.py` 下载并校验三个 [ONNX 模型](../krystallized/models/README.md)。重复运行只补齐缺失或校验失败的文件。可用 `python tools/fetch_models.py --check` 离线检查。
 
 ## 组件与经典场景
 
@@ -102,18 +102,33 @@ python -m krystallized export examples/Afterglow.wav build/custom.mp4 --template
 在安装了项目依赖的 Python 3.12 环境中使用 pip 和 uv 构建。构建机需要网络获取 Windows 运行库和编译器。若未安装对应版本的 Zig，构建脚本会在项目的 `build/` 下临时安装。程序用户无需安装这些工具。
 
 ```powershell
+python tools/fetch_models.py
 python tools/build_windows.py
 ```
 
-默认产物在 `dist/KrystallizeD Audio 4.3/`，其中的启动器只负责调用当前目录的 `runtime/pythonw.exe`，参数直接传给 `app/launch.py`。在 Windows 或 Linux 上均可构建。若要指定输出位置，请给出新的文件夹路径。已存在的非空目录会保留。程序、模型与运行库都直接从发布文件夹加载。
+默认产物在 `dist/KrystallizeD Audio 4.3.1/`，其中的启动器只负责调用当前目录的 `runtime/pythonw.exe`，参数直接传给 `app/launch.py`。在 Windows 或 Linux 上均可构建。若要指定输出位置，请给出新的文件夹路径。已存在的非空目录会保留。程序、模型与运行库都直接从发布文件夹加载。
 
 构建时，脚本为 `krystallized/assets/` 中的原曲和鼓轨生成可校验的分析缓存，并用这两轨和 `examples/Remix.json` 自动渲染 `Freestyle.mp4`。已有对应的样片时，可以加 `--sample-video 文件路径` 直接复用。成片仅进入发布目录。
 
-构建脚本从 [Windows 使用说明](windows.md) 和[示例快速上手](../examples/README.md)生成两份便携版 Markdown，自动改写图片和样片链接。只更新文档可运行 `python tools/build_windows.py --readme-only "dist/KrystallizeD Audio 4.3"`。源码中的 `scripts/run.bat` 和 `scripts/verify.bat` 留给开发与自检使用。
+构建脚本从 [Windows 使用说明](windows.md) 和[示例快速上手](../examples/README.md)生成两份便携版 Markdown，自动改写图片和样片链接。只更新文档可运行 `python tools/build_windows.py --readme-only "dist/KrystallizeD Audio 4.3.1"`。源码中的 `scripts/run.bat` 和 `scripts/verify.bat` 留给开发与自检使用。
 
 程序使用 PySide6 / Qt、OpenCV、Pillow、NumPy、sounddevice、ONNX Runtime 与 imageio-ffmpeg。模型来源、校验值和授权见[离线模型说明](../krystallized/models/README.md)。相关许可随包附带，另见 [Qt LGPL](../tools/Qt-LGPL-3.txt)、[FFmpeg GPL](../tools/FFmpeg-GPL-3.txt) 及[字体授权](../krystallized/fonts/README.md)。可通过源代码重建并替换依赖。内置的两幅幻想插画由图像生成工具创作，示例曲目《ToiletCard》、配套鼓轨和内嵌封面由项目维护者提供，代码的 MIT 许可不涵盖这些媒体。
 
 Linux 和 macOS 可在虚拟环境安装相同依赖后运行 `python -m krystallized`。Linux 图形会话可能还需 Qt 平台插件对应的系统库、PortAudio 和中文字体。无图形环境可使用批量导出和 PNG 预览。仅完整旧版兼容测试还需 Tk。macOS 未做实机验证。
+
+## 如何自检和发布？
+
+运行 `python scripts/verify.py` 执行完整测试。Windows 也可运行 `scripts\verify.bat`。在没有桌面的 Ubuntu 环境中，先装好 Python 的 Tk 支持，再运行以下命令。
+
+```sh
+sudo apt-get update
+sudo apt-get install -y xvfb xauth fonts-noto-cjk libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libportaudio2
+xvfb-run -a python scripts/verify.py
+```
+
+[GitHub Actions](../.github/workflows/test.yml) 在 Windows 和 Linux 上分别自检。发布前同步 `pyproject.toml`、`krystallized/__init__.py` 和各处 Markdown 的版本与下载链接。推送与程序版本一致的标签（如 `v4.3.1`）后，两端测试都通过才会构建便携文件夹，并将 ZIP 和对应的 SHA-256 文件上传到 GitHub Releases。普通分支和拉取请求仅执行自检。
+
+权重使用独立的 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 发布。模型更新时请新建模型版本，附上权重、校验清单和许可，更新 `tools/fetch_models.py` 的标签、文件大小和散列值及模型说明，保留旧版供历史版本下载。
 
 ## 音轨与分析
 

@@ -2,6 +2,8 @@
 
 [完整 Windows 使用说明](../docs/windows.md)<!-- sample -->
 
+使用 Windows 便携版时，请先完整解压，再从程序目录的 `examples` 文件夹打开下列示例。
+
 打开编辑器，保留启动时的《ToiletCard》。[Untitled.mp3](../krystallized/assets/Untitled.mp3) 是原曲，[drum.mp3](../krystallized/assets/drum.mp3) 是独立鼓轨。启动时已经对齐，按空格可从头试听。
 
 | 想试什么 | 选哪个文件 | 在哪里打开 |

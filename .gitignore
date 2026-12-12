@@ -34,3 +34,7 @@ Thumbs.db
 
 # Local workspace instructions
 /AGENTS.md
+
+# Model weights are release assets downloaded by tools/fetch_models.py
+/krystallized/models/*.onnx
+/krystallized/models/*.onnx.*.part

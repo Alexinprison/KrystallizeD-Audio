@@ -1,31 +1,95 @@
 name: Desktop and MP4
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          lfs: true
-      - uses: actions/setup-python@v5
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Verify through the Windows launcher
         shell: cmd
-        env:
-          PY_PYTHON3: "3.12"
-        run: call scripts\verify.bat
+        run: |
+          python -m venv .venv || exit /b 1
+          call scripts\verify.bat
+
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          lfs: true
-      - uses: actions/setup-python@v5
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth fonts-noto-cjk
+      - name: Install desktop libraries and virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth fonts-noto-cjk libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libportaudio2
       - run: python -m pip install -r requirements.txt
+      - run: python tools/fetch_models.py
       - run: xvfb-run -a python scripts/verify.py
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check release version
+        run: |
+          version="$(python -c 'from krystallized import __version__; print(__version__)')"
+          test "$GITHUB_REF_NAME" = "v$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "FOLDER=KrystallizeD Audio ${version%.0}" >> "$GITHUB_ENV"
+          echo "ARCHIVE=KrystallizeD-Audio-$version-Windows-x64.zip" >> "$GITHUB_ENV"
+      - run: python -m pip install -r requirements.txt uv
+      - run: python tools/fetch_models.py
+      - name: Build portable Windows folder and sample
+        run: python tools/build_windows.py
+      - name: Package and verify
+        working-directory: dist
+        run: |
+          python -m zipfile -c "$ARCHIVE" "$FOLDER"
+          unzip -tq "$ARCHIVE"
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+      - name: Publish Windows x64 release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          ## Windows x64 便携版
+
+          1. 下载下方的 **$ARCHIVE**，选择「全部解压」。
+          2. 打开解压后的文件夹，双击 **KrystallizeD Audio.exe**。请保留同目录的 app、runtime 和 examples。
+          3. 按空格试听示例曲，或把歌曲拖到程序图标上。完整操作见包内 README.md。
+
+          已包含 Python、FFmpeg、三份离线模型和示例，无需安装依赖。可用同名 .sha256 文件核对下载结果。
+
+          [源码运行说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md) · [单独下载模型](https://github.com/$GITHUB_REPOSITORY/releases/tag/models-v1)
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "KrystallizeD Audio $VERSION" --notes-file notes.md "$ARCHIVE" "$ARCHIVE.sha256"

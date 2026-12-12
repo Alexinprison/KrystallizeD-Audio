@@ -166,7 +166,7 @@ def _load_model():
     # Local HT-Demucs FT drum specialist. The graph contains the STFT, so
     # onnxruntime accepts raw stereo channels and returns four stereo stems.
     if not _MODEL.is_file():
-        raise FileNotFoundError("缺少内置鼓组模型，请使用完整版本或选择快速分离。")
+        raise FileNotFoundError("缺少鼓组模型。请在源码目录运行 python tools/fetch_models.py，或选择快速分离。")
     try:
         import onnxruntime as ort
     except (ImportError, OSError) as exc:

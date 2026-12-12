@@ -31,6 +31,8 @@ echo Installing KrystallizeD Audio dependencies...
 "%ENV_PY%" -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 goto fail
 :ready
+"%ENV_PY%" "tools\fetch_models.py"
+if errorlevel 1 goto fail
 popd
 set "ENV_PY=%ROOT%\.venv\Scripts\python.exe"
 goto start

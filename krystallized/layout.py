@@ -233,10 +233,7 @@ def save_layout(layout: Layout, path: Path) -> None:
     config = asdict(layout)
     fx = config["fx"]
     if fx["background"] == "image":
-        try:
-            fx["image"] = Path(os.path.relpath(fx["image"], path.parent)).as_posix()
-        except ValueError:
-            pass  # Background on a different Windows drive.
+        relative_image(fx, path.parent)
     else:
         fx["image"] = ""
     if layout.composition is None:

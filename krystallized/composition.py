@@ -207,10 +207,14 @@ def read_element(data, folder=None):
     return item
 
 
-def relative_image(data,folder):
+def relative_image(data, folder):
     if data["image"]:
+        # Windows may return an 8.3 TEMP alias even though the image path
+        # has already been expanded. Compare both paths in the same form.
+        base = Path(folder).resolve()
+        image = (base / Path(data["image"]).expanduser()).resolve()
         try:
-            data["image"] = Path(os.path.relpath(data["image"],folder)).as_posix()
+            data["image"] = Path(os.path.relpath(image, base)).as_posix()
         except ValueError:
-            pass
+            data["image"] = str(image)  # A different Windows drive.
     return data

@@ -76,7 +76,7 @@ class PortableTests(unittest.TestCase):
         models.mkdir(parents=True)
         (models / "beat_this_small0.onnx").write_text(
             "version https://git-lfs.github.com/spec/v1\n", encoding="utf-8")
-        with patch.object(build_windows, "ROOT", self.root), self.assertRaisesRegex(ValueError, "git lfs pull"):
+        with patch.object(build_windows, "ROOT", self.root), self.assertRaisesRegex(ValueError, "tools/fetch_models"):
             build_windows.check_models()
 
     def test_fresh_source_maps_docs_and_renders_the_sample(self):

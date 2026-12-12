@@ -1,6 +1,7 @@
 """Integration points for reusable layers, timing maps and hand-drawn drums."""
 from dataclasses import asdict, replace
 import json
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -61,6 +62,35 @@ class CompositionTests(unittest.TestCase):
             copied=load_look(look)
             renderer=Compositor(_demo_features(),Track("Demo","Artist",None),(320,180),16.)
             self.assertEqual(renderer.thumbnail(copied).size,(320,180))
+
+    def test_portable_image_paths_through_directory_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Long directory name"
+            folder.mkdir()
+            if sys.platform == "win32":
+                # TEMP itself can also be an 8.3 alias on Windows runners.
+                import ctypes
+                buf = ctypes.create_unicode_buffer(32768)
+                n = ctypes.windll.kernel32.GetShortPathNameW(str(folder), buf, len(buf))
+                self.assertTrue(0 < n < len(buf))
+                alias = Path(buf.value)
+            else:
+                alias = folder.parent / "alias"
+                alias.symlink_to(folder, target_is_directory=True)
+            art = alias / "背景.png"
+            Image.new("RGB", (8, 8), "green").save(art)
+            scene = theme_preset()
+            scene.fx.background, scene.fx.image = "image", str(art.resolve())
+            scene.composition = [make("image", "fit", image=str(art))]
+            save_layout(scene, alias/"layout.json")
+            raw = json.loads((folder/"layout.json").read_text(encoding="utf-8"))
+            self.assertEqual(raw["fx"]["image"], art.name)
+            self.assertEqual(raw["composition"][0]["image"], art.name)
+            self.assertEqual(load_layout(folder/"layout.json"), scene)
+            moved = folder.rename(folder.parent / "moved")
+            reloaded = load_layout(moved/"layout.json")
+            for image in (reloaded.fx.image, reloaded.composition[0].image):
+                self.assertTrue(Path(image).samefile(moved/art.name))
 
     def test_composite_order_and_clipping(self):
         aa=_demo_features()

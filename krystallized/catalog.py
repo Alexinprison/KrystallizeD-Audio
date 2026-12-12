@@ -138,6 +138,9 @@ def recipes(kind):
 def make(kind,style=None,number=None,**kwargs):
     options=recipes(kind)
     src=options[number] if number is not None else next((item for item in options if item.style==style), options[0])
+    # Match read_element's canonical path when a file is first selected.
+    if kwargs.get("image") and Path(kwargs["image"]).is_absolute():
+        kwargs["image"] = str(Path(kwargs["image"]).resolve())
     return replace(src,**kwargs)
 
 
