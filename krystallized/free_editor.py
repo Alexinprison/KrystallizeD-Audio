@@ -11,7 +11,9 @@ from PySide6.QtGui import QPen,QColor
 from PySide6.QtWidgets import (QApplication,QFileDialog,QDialog,QInputDialog,QLineEdit,QMessageBox,
                                QFormLayout,QDialogButtonBox)
 
+from .background import MEDIA, VIDEO_EXTENSIONS, framing, set_media
 from .catalog import make,restyle
+from .crop_dialog import pick_background
 from .composition import POSE,MAX_LAYERS,STYLES,new_id
 from .compositor import read_picture
 from .studio_widgets import ACCENT,BG
@@ -26,6 +28,9 @@ class LayerCommands:
         return item.pose(self.position/self.duration) if item is not None else None
 
     def free_shortcut(self,action):
+        if action == "save" and self.scene_inspector.isVisible():
+            self.scene_inspector.keyframe("save")
+            return
         if self.busy or isinstance(QApplication.focusWidget(),QLineEdit):
             return
         if action!="save" and not self.editing:
@@ -82,9 +87,14 @@ class LayerCommands:
         d.deleteLater()
         if look is None:
             return
-        if ((look.kind=="image" or look.kind=="background" and look.style=="image")
-                and not look.image and not (item and item.image)):
-            look.image=self.image_pick()
+        if look.kind == "background" and look.style in MEDIA and not look.image:
+            if not item or not item.image or item.style != look.style:
+                info = pick_background(self, look.style, ratio=self.background_ratio(item if item and not resize else look))
+                if not info:
+                    return
+                set_media(look, *info)
+        elif look.kind == "image" and not look.image and not (item and item.image):
+            look.image = self.image_pick()
             if not look.image:
                 return
         if item is None:
@@ -130,19 +140,28 @@ class LayerCommands:
                 QMessageBox.warning(self,"图片无法读取",str(exc))
         return ""
 
-    def choose_image(self):
-        item=self.element()
+    def background_ratio(self, item):
+        pose = item.pose(self.position / self.duration)
+        return 16 * pose.width / (9 * pose.height)
+
+    def choose_image(self, *, reframe=False, kind=None):
+        item = self.element()
         if item is None or item.locked:
             return
         if item.native:
-            self.change_background()
+            self.change_background(kind, reframe=reframe)
             return
-        name=self.image_pick()
+        if item.kind == "background":
+            info = pick_background(self, kind, current=item if reframe else None, ratio=self.background_ratio(item))
+            if info:
+                self.remember()
+                set_media(item, *info)
+            self.sync()
+            return
+        name = self.image_pick()
         if name:
             self.remember()
-            item.image=name
-            if item.kind=="background":
-                item.style="image"
+            item.image = name
             self.sync()
 
     def metadata(self):
@@ -234,6 +253,8 @@ class LayerCommands:
                     if original.native=="background":
                         fx=self.template.defaults.fx
                         self.scene.fx.background,self.scene.fx.image=fx.background,fx.image
+                        for key, value in framing(fx).items():
+                            setattr(self.scene.fx, key, value)
                         self.scene.sync_backdrop()
                 else:
                     layers[j]=replace(make(item.kind,item.style), uid=item.uid, image=item.image,
@@ -263,9 +284,11 @@ class LayerCommands:
             return
         if key=="count":
             value=int(value)
-        if key=="style" and value=="image" and not item.image:
-            self.choose_image()
-            return
+        if key == "style" and item.kind == "background" and value in MEDIA:
+            video = Path(item.image).suffix.lower() in VIDEO_EXTENSIONS
+            if not item.image or video != (value == "video"):
+                self.choose_image(kind=value)
+                return
         if key=="driver" and value=="drums" and self.drum_path is None:
             self.notify("还没有鼓轨。请在下方「鼓轨」菜单中导入或分离，当前暂用重拍。")
         self.remember((item.uid,key) if coalesce else None)

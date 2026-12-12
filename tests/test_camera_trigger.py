@@ -27,7 +27,7 @@ MIDI = Path(__file__).resolve().parents[1] / "examples/Camera.mid"
 
 
 class TriggerTests(unittest.TestCase):
-    def test_audio_and_trigger_share_envelope_without_affecting_scene_decay(self):
+    def test_audio_is_independent_of_midi_envelope_and_scene_decay(self):
         fx = Effects(push=1., push_attack=.1, push_sustain=.15, push_decay=.2,
                      decay=.9, midi_notes=(1.,), midi_offset=.017)
         db = np.full(120, -120.)
@@ -35,7 +35,7 @@ class TriggerTests(unittest.TestCase):
         aa = SimpleNamespace(drum_db=db, fps=60, drum_delay=.017)
         for t, expected in ((.9, 0), (1., 0), (1.05, .5), (1.1, 1), (1.2, 1),
                             (1.25, 1), (1.35, .5), (1.45, 0), (1.6, 0)):
-            self.assertAlmostEqual(drum_amplitude(aa, fx, t+.017), expected)
+            self.assertEqual(drum_amplitude(aa, replace(fx, push_smoothing=0.), t+.017), float(t==1.))
             self.assertAlmostEqual(trigger_amplitude(fx, t+.017), expected)
         self.assertEqual(fx.decay, .9)
         self.assertEqual(trigger_amplitude(replace(fx, push_attack=0., midi_offset=-.1), .9), 1.)

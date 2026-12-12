@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from .artwork import theme_art
+from .background import protect_media
 from .analysis import Analysis, analyze, analyze_wav
 from .layout import Layout
 from .media import AUDIO_EXTENSIONS, Track, export_video, find_ffmpeg, read_track
@@ -61,6 +62,7 @@ class Project:
 
     def export(self, output: Path, layout: Layout, profile: str = "draft", seconds=None,
                audio_mode: str = "auto", progress=lambda _: None, cancel=None, medley: bool = False) -> None:
+        protect_media(layout, output)
         duration = clip_duration(seconds, self.analysis.duration)
         size, fps = PROFILES[profile]
         ffmpeg = self.ffmpeg or find_ffmpeg()
@@ -70,17 +72,23 @@ class Project:
         # Large custom layers need scratch buffers, so limit concurrency there.
         cores = os.cpu_count() or 1
         workers = 3 if cores >= 10 else (2 if cores >= 5 else 1)
-        if layout.layers["cover"].scale > 1.6 or len(layout.composition or ())>20:
+        videos = {e.image for e in layout.composition or () if e.style == "video" and e.visible}
+        if layout.fx.background == "video":
+            videos.add(layout.fx.image)
+        if (layout.layers["cover"].scale > 1.6 or len(layout.composition or ()) > 20
+                or len(videos) > 1 or (medley and videos)):
             workers = 1
         if medley:
             from .medley import Medley
             if not self.track.cover:
                 for key in ("prism", "voltage", "eclipse"):
                     theme_art(key)
-            renders = tuple(Medley(self.analysis, self.track, size, duration, camera=layout.fx).frame
-                            for _ in range(workers))
+            views = [Medley(self.analysis, self.track, size, duration, camera=layout.fx) for _ in range(workers)]
         else:
-            renders = tuple(Renderer(self.analysis, self.track, layout, size, duration).frame
-                            for _ in range(workers))
-        export_video(self.path, output, ffmpeg, duration, fps, size, renders[0],
-                     progress, cancel, audio_mode, extra_renderers=renders[1:])
+            views = [Renderer(self.analysis, self.track, layout, size, duration) for _ in range(workers)]
+        try:
+            export_video(self.path, output, ffmpeg, duration, fps, size, views[0].frame,
+                         progress, cancel, audio_mode, extra_renderers=tuple(v.frame for v in views[1:]))
+        finally:
+            for view in views:
+                view.close()

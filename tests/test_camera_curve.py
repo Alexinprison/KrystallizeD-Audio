@@ -3,6 +3,7 @@ from dataclasses import replace
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import wave
@@ -10,7 +11,7 @@ import wave
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QWidget
 
 from krystallized.analysis import analyze_pcm, analyze_stem
 from krystallized.camera_curve import drum_amplitude, response
@@ -62,25 +63,25 @@ class CameraCurveTests(unittest.TestCase):
         # before that normalization and the quiet track should stay still.
         self.assertEqual(soft.rms.max(), loud.rms.max())
         self.assertAlmostEqual(soft.drum_db.max(), -40., places=4)
-        fx = Effects(push=1., shake=0., decay=.3)
+        fx = Effects(push=1., shake=0., decay=.3, push_smoothing=0.)
         self.assertEqual(drum_amplitude(soft, fx, 1.), 0.)
         self.assertGreater(drum_amplitude(soft, replace(fx, push_threshold=-55.), 1.), 0.)
         self.assertEqual(drum_amplitude(loud, fx, 1.), 1.)
-        self.assertAlmostEqual(drum_amplitude(loud, fx, 1.15), .5)
+        self.assertEqual(drum_amplitude(loud, fx, 1.15), 0.)
         self.assertEqual(drum_amplitude(loud, fx, 1.31), 0.)
         self.assertTrue(loud.beat[90])
         self.assertEqual(_camera((640, 360), fx, 1.5, 1., 1., loud)[2], 1.)
         self.assertEqual(_camera((640, 360), fx, 1., 0., 0., loud)[2], 1.035)
         first = replace(loud, drum_db=np.roll(loud.drum_db, -60))
         self.assertEqual(_camera((640, 360), fx, 0., 0., 0., first)[2], 1.035)
-        # Fallback to the classic bass/beat envelope when following the mix.
+        # The full mix's dB curve drives zoom when drums are not selected.
         mix = timed_analysis(analyze_pcm(np.zeros(48000)), BeatSettings(), loud)
         self.assertIsNone(mix.drum_db)
-        self.assertEqual(_camera((640, 360), fx, 1.5, 1., 1., mix)[2], 1.035)
+        self.assertEqual(_camera((640, 360), fx, 1.5, 1., 1., mix)[2], 1.)
 
     def test_fractional_offset_different_lengths_and_repeatable_seek(self):
         hit = drum_track(offset=47.)
-        fx = Effects(push=1., push_curve=[[0., .7]])
+        fx = Effects(push=1., push_curve=[[0., .7]], push_smoothing=0.)
         self.assertAlmostEqual(drum_amplitude(hit, fx, 1.047), .7)
         self.assertEqual(drum_amplitude(hit, fx, 1.), 0.)
         for n in (31000, 96000):
@@ -124,7 +125,7 @@ class CameraCurveTests(unittest.TestCase):
             self.assertLess(stem.rms_db[60], -100.)
             settings = BeatSettings(drums=True, drum_offset=100.)
             aa = timed_analysis(stem, settings, stem)
-            self.assertGreater(drum_amplitude(aa, Effects(), 1.1), .85)
+            self.assertGreater(drum_amplitude(aa, Effects(push_smoothing=0.), 1.1), .85)
             self.assertEqual(drum_amplitude(aa, Effects(), 1.), 0.)
             hits = [(.3, "kick", .05), (1.1, "kick", 1.)]
             write_drums(hits, 2.5, path)
@@ -146,6 +147,46 @@ class CameraDialogTests(unittest.TestCase):
         args = ["test", "-platform", "offscreen"] if os.name == "posix" else ["test"]
         cls.app = QApplication.instance() or QApplication(args)
         setup(cls.app)
+
+    def test_live_meter_scrub_and_audition_independent_stem(self):
+        host = QWidget()
+        host.song = SimpleNamespace(path=Path("song.wav"), ffmpeg="ffmpeg")
+        host.drum_path = Path("stem.wav")
+        self.addCleanup(host.deleteLater)
+        mix = analyze_pcm(np.zeros(48000))
+        audio = timed_analysis(mix, BeatSettings(), drum_track())
+        d = CameraDialog(host, Effects(), audio, 1.)
+        d.smoothing.setValue(0.)
+        self.assertIn("原曲", d.readout.text())
+        self.assertLess(d.current, -60.)
+        with patch.object(d.player, "play") as play, patch.object(d.player, "stop") as stop:
+            d.play.click()
+            play.assert_called_with(host.song.path, 1., "ffmpeg")
+            d.monitor.setCurrentIndex(1)
+            d.monitor.activated.emit(1)
+            play.assert_called_with(host.drum_path, 1., "ffmpeg")
+            self.assertAlmostEqual(d.current, 0.)
+            self.assertIn("独立鼓轨", d.readout.text())
+            self.assertIn("100.0%", d.readout.text())
+            self.assertAlmostEqual(d.graph.histogram[-1], 1.)
+            d.smoothing.setValue(100.)
+            self.assertNotIn("100.0%", d.readout.text())
+            d._scrub_start()
+            d.seek.setValue(500)
+            self.assertFalse(d.timer.isActive())
+            self.assertLess(d.current, -60.)
+            d._scrub_end()
+            play.assert_called_with(host.drum_path, .5, "ffmpeg")
+            with patch("krystallized.camera_dialog.monotonic", return_value=d.start_time+1.):
+                d._tick()
+            self.assertEqual(d.seek.value(), 1000)
+            self.assertAlmostEqual(d.current, 0.)
+            d.mode.buttons["onset"].click()
+            self.assertFalse(d.independent)
+            play.assert_called_with(host.song.path, 1., "ffmpeg")
+            d.reject()
+            self.assertFalse(d.timer.isActive())
+            stop.assert_called()
 
     def test_drag_insert_delete_presets_and_discard(self):
         fx = Effects()
@@ -226,6 +267,7 @@ class CameraDialogTests(unittest.TestCase):
         graph = d.trigger_graph
         before = graph.grab().toImage()
         QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=graph.strip().center().toPoint())
+        self.assertAlmostEqual(d.position, 4., delta=.02)
         self.assertNotEqual(graph.grab().toImage(), before)
         d.mode.buttons["audio"].click()
         self.assertEqual(d.values["camera_mode"], "audio")

@@ -9,6 +9,7 @@ from functools import lru_cache
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .background import MEDIA, framing
 from .composition import Element, MAX_LAYERS, read_element, relative_image
 from .effects import ALIGNS, THEMES, Effects
 
@@ -117,8 +118,10 @@ class Layout:
         """Keep the native background's fallback material aligned with the scene."""
         for layer in self.composition or ():
             if layer.native == "background":
-                layer.style = {"cover":"album", "gradient":"gradient", "image":"image"}[self.fx.background]
-                layer.image = self.fx.image if self.fx.background == "image" else ""
+                layer.style = {"cover":"album"}.get(self.fx.background, self.fx.background)
+                layer.image = self.fx.image if self.fx.background in MEDIA else ""
+                for attr, value in framing(self.fx).items():
+                    setattr(layer, attr, value)
 
     def switch_mode(self, mode: str) -> None:
         self._reflow(mode, self.fx.align)
@@ -232,7 +235,7 @@ def save_layout(layout: Layout, path: Path) -> None:
     layout.fx.validate()
     config = asdict(layout)
     fx = config["fx"]
-    if fx["background"] == "image":
+    if fx["background"] in MEDIA:
         relative_image(fx, path.parent)
     else:
         fx["image"] = ""
@@ -292,7 +295,7 @@ def load_layout(path: Path) -> Layout:
             effects.pop("shockwave", None)
             layout.fx = Effects(**effects)
     except (KeyError, ValueError, TypeError, RecursionError) as exc:
-        raise ValueError("模板无效，请选择 KrystallizeD Audio 导出的版本 1 至 4 的完整 JSON 模板并检查外部图片。") from exc
+        raise ValueError("模板无效，请选择 KrystallizeD Audio 导出的版本 1 至 4 的完整 JSON 模板并检查外部图片或视频。") from exc
     try:
         layout.fx.validate(path.parent)
     except (ValueError, TypeError) as exc:

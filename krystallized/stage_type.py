@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .atmosphere import smooth
+from .tempo_display import flip
 from .typography import _animation, _info, _label, clock
 
 WHITE = (244,249,255)
@@ -121,7 +122,17 @@ def titles(img, boxes, track, c, duration, fx, primary, accent, ring, bpm):
         u = (r-l)/354
         if fx.theme=="prism":
             _caption(img,l,t-37*u,"A L B U M   A R T",11*u,WHITE)
-            _caption(img,r,t-37*u,f"{round(bpm)} BPM" if bpm>0 else "AUDIO",13*u,WHITE,"right",True)
+            size = max(5, round(13*u))
+            mask = _info(bpm.label(whole=True), size)
+            if bpm.progress < 1:
+                previous = _info(bpm.label(previous=True, whole=True), size)
+                w, h = max(mask.width, previous.width), max(mask.height, previous.height)
+                def aligned(glyph):
+                    board = Image.new("L", (w, h))
+                    board.paste(glyph, (w-glyph.width, (h-glyph.height)//2))
+                    return np.asarray(board)
+                mask = Image.fromarray(flip(aligned(previous), aligned(mask), bpm.progress))
+            img.paste(WHITE, (round(r-mask.width), round(t-37*u-mask.height*.5)), mask)
         elif fx.theme=="eclipse":
             _caption(img,l,t-25*u,"ARTWORK",15*u,WHITE)
     return img

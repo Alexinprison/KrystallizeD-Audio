@@ -13,10 +13,13 @@ import numpy as np
 from PIL import Image,ImageDraw,ImageOps
 
 from .artwork import theme_art
+from .background import VideoFrames
 from .composition import RANGES
+from .camera_curve import drum_amplitude
 from .effects import Effects
 from .field_art import FieldArt
 from .instruments import Instruments
+from .tempo_display import reading, flip
 from .lens import Lens
 from .typography import _face,_clusters,_measure,_font,_mask,clock
 
@@ -38,12 +41,19 @@ def read_picture(path):
     return _picture(path,Path(path).stat().st_mtime_ns)
 
 
-def modulate(layer,aa,i,t,pulse):
+def modulate(layer,aa,i,t,pulse,fx=None):
     if layer.driver=="none" or not layer.amount:
         return layer
     data=aa.spectrum[i]
     drive=layer.driver
-    if drive=="drums":
+    if drive == "level" or (drive == "drums" and layer.target == "scale"):
+        value = drum_amplitude(aa, fx or Effects(), t, independent=drive=="drums") or 0.
+    elif drive in ("downbeat", "onset"):
+        events = getattr(aa, drive, None)
+        # Keep a short tail so 30 fps output never drops an inter-frame event.
+        value = max((float(events[i-j]) * (1-j/4) for j in range(min(i+1, 4))),
+                    default=0.) if events is not None else 0.
+    elif drive=="drums":
         value=float(aa.drum_pulse[i]) if aa.drum_pulse is not None else pulse
     elif drive=="clock":
         value=.5-.5*math.cos(t*1.07)
@@ -155,9 +165,9 @@ def _stamp(size,art,item):
 
 
 def _text_value(item,track,aa,t):
-    bpm=aa.tempo_map.tempo_at(t) if aa.tempo_map else aa.bpm
+    if item.style == "bpm":
+        return reading(aa, t).label()
     return {"custom":item.text,"title":track.title,"artist":track.artist,"time":clock(t),
-            "bpm":(f"{bpm:g} BPM" if bpm else "FREE TEMPO"),
             "artist_title":track.title+"   /   "+track.artist}[item.style]
 
 
@@ -302,6 +312,7 @@ class Compositor:
         self.aa,self.track,self.size,self.duration=analysis,track,size,duration
         self.inst=Instruments(analysis)
         self.field=FieldArt()
+        self.video=VideoFrames(size)
         self.lens=Lens()
         self.travel=np.cumsum(.4*analysis.rms+.9*analysis.pulse,dtype=np.float64)/analysis.fps
         self.cache={}
@@ -312,6 +323,8 @@ class Compositor:
             return self.inst.draw(e,size,i,t,bass,pulse),None
         if e.kind in ("particles","light","background"):
             art=read_picture(e.image) if e.style=="image" and e.image else cover
+            if e.kind == "background" and e.style == "video" and e.image:
+                art = self.video.frame(e.image, t)
             pixels=self.field.draw(e,size,t,t*.34+float(self.travel[i]),bass,pulse,art)
             mask=np.full((h,w),255,np.uint8) if e.kind=="background" else None
             return pixels,mask
@@ -325,8 +338,16 @@ class Compositor:
                 self.cache[e.uid]=key,_stamp(size,source,e),source
             return self.cache[e.uid][1]
         if e.kind=="text":
-            return _type(size,_text_value(e,self.track,self.aa,t),e.font,e.align,e.color,e.color2,
-                         e.smooth,e.thickness,round(e.glow,2))
+            style = e.font, e.align, e.color, e.color2, e.smooth, e.thickness, round(e.glow, 2)
+            if e.style == "bpm":
+                tempo = reading(self.aa, t)
+                current = _type(size, tempo.label(), *style)
+                if tempo.progress < 1:
+                    previous = _type(size, tempo.label(previous=True), *style)
+                    tile = flip(np.dstack(previous), np.dstack(current), tempo.progress)
+                    return tile[:, :, :3], tile[:, :, 3]
+                return current
+            return _type(size, _text_value(e, self.track, self.aa, t), *style)
         if e.kind=="lens":
             lens=cv2.resize(under,(w,h))
             fx=Effects(theme="eclipse",
@@ -354,10 +375,10 @@ class Compositor:
             return _times(lens,mask),mask
         return _graphic(size,e,t/self.duration,t,self.duration)
 
-    def render(self,items,t,i,bass,pulse,cover):
+    def render(self,items,t,i,bass,pulse,cover,fx=None):
         W,H=self.size
         canvas=np.zeros((H,W,3),np.uint8)
-        layers=(modulate(item.pose(t/self.duration),self.aa,i,t,pulse) for item in items if item.visible)
+        layers=(modulate(item.pose(t/self.duration),self.aa,i,t,pulse,fx) for item in items if item.visible)
         self.paint(canvas,layers,t,i,bass,pulse,cover)
         return Image.fromarray(canvas)
 
@@ -415,7 +436,11 @@ class Compositor:
         if e.kind in ("particles","light","background"):
             width=height=1.
         tile=replace(e,x=.5,y=.5,scale=1.,width=width,height=height,keys=[],angle=0.,visible=True)
-        return self._thumb.render([tile],6.05,363,.82,.80,theme_art("voltage"))
+        try:
+            return self._thumb.render([tile],6.05,363,.82,.80,theme_art("voltage"))
+        finally:
+            # A single preview frame must not keep the original video locked.
+            self._thumb.video.close()
 
 
 def _demo_features():

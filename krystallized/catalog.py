@@ -7,6 +7,7 @@ import tempfile
 from dataclasses import asdict,replace
 from pathlib import Path
 
+from .background import MEDIA, framing
 from .composition import Element, KINDS, STYLES, POSE, read_element, relative_image, new_id
 
 
@@ -115,7 +116,20 @@ _LOOKS = {
     ("纯黑画布","solid","ash",dict(color="#000000",glow=0.,thickness=1.)),
     ("日落余晖","silk","rose",dict(smooth=.23,gain=.54)),("熔金之夜","cosmos","amber",dict()),
     ("冰川之心","gradient","ice",dict(color="#042738",color2="#0D0C22")),
-    ("碧海极光","aurora","mint",dict(gain=.7,thickness=.37))],
+    ("碧海极光","aurora","mint",dict(gain=.7,thickness=.37)),
+    ("自选视频","video","pearl",dict(smooth=0.,glow=0.,thickness=1.,gain=0.)),
+    ("霓虹公路","horizon","orchid",dict(color="#FF6481",color2="#8343FF",thickness=.68,smooth=.02)),
+    ("蓝调时速","horizon","ice",dict(gain=1.48,smooth=.09,glow=.78)),
+    ("翡翠山脉","dunes","lagoon",dict(gain=.56,smooth=.1,thickness=.68)),
+    ("晚霞山谷","dunes","rose",dict(color="#FFCD87",color2="#A950B4",smooth=.04,thickness=.86)),
+    ("海图","contours","mint",dict(color="#2EE2D4",color2="#2467D3",smooth=.04)),
+    ("流金地貌","contours","gold",dict(color2="#D94A33",glow=.8,thickness=.49,gain=.46)),
+    ("浅海波光","tide","ice",dict(color2="#1769AE",thickness=.56,glow=.75,smooth=.08)),
+    ("紫水晶","tide","plum",dict(smooth=.28,gain=.93,glow=.68)),
+    ("碎冰","prism","sky",dict(color2="#3552D0",thickness=.69,smooth=.04)),
+    ("黑曜石","prism","ash",dict(color="#FA8B5E",color2="#434268",gain=.34,thickness=.55)),
+    ("日环食","eclipse","fire",dict(color="#FFF6C3",color2="#EE532C",thickness=.84,smooth=.03)),
+    ("引力蓝移","eclipse","ice",dict(color2="#6848E7",glow=.94,thickness=.73,gain=1.13))],
 }
 
 
@@ -154,6 +168,7 @@ def restyle(layer, look, resize=False):
         keep.pop("height")
     if layer.image and not look.image:
         keep["image"]=layer.image
+        keep.update(framing(layer))
     if layer.kind=="text" and layer.style==look.style=="custom":
         keep["text"]=layer.text
     if layer.name not in {i.name for i in recipes(layer.kind)}:
@@ -225,9 +240,9 @@ def separate(layout):
     spec,wave,cover,face,line=variants[theme]
     if ring:
         spec,wave,cover="radial","electric","disc"
-    backdrop={"gradient":"gradient","cover":"album","image":"image"}[layout.fx.background]
+    backdrop={"cover":"album"}.get(layout.fx.background,layout.fx.background)
     parts=[
-        ("background",make("background",backdrop,image=layout.fx.image if backdrop=="image" else "",locked=True)),
+        ("background",make("background",backdrop,image=layout.fx.image if backdrop in MEDIA else "",locked=True, **framing(layout.fx))),
         ("glow",make("light","halo",opacity=.53)),
         ("grid",make("shape","lines",opacity=.09,count=66)),
         ("particles",make("particles","stars")),

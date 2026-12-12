@@ -1,6 +1,7 @@
 """Paired default music and drums, plus a synthetic WAV for the CLI demo."""
 from __future__ import annotations
 
+from dataclasses import fields
 from functools import lru_cache
 import hashlib
 import tempfile
@@ -73,7 +74,7 @@ def write_demo(path: Path, duration: float = 8) -> None:
 
 
 def _signature():
-    digest = hashlib.sha256(str(DRUM_OFFSET).encode())
+    digest = hashlib.sha256(f"features-v2:{DRUM_OFFSET}".encode())
     for path in (MUSIC, DRUMS):
         digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -96,9 +97,12 @@ def write_demo_cache(path: Path) -> None:
     """Precompute numeric features in the portable build. Never cache PCM or paths."""
     arrays = {}
     for prefix, analysis in zip(("mix_", "drum_"), _analyze_demo()):
-        for name, value in vars(analysis).items():
+        # Reading the BPM display may have cached derived data on this instance.
+        # Persist only fields accepted by the Analysis constructor.
+        for field in fields(analysis):
+            value = getattr(analysis, field.name)
             if value is not None:
-                arrays[prefix + name] = value
+                arrays[prefix + field.name] = value
     np.savez_compressed(path, signature=_signature(), **arrays)
 
 

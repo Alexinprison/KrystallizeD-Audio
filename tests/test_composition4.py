@@ -28,7 +28,7 @@ class CompositionTests(unittest.TestCase):
             count+=len(choices)
             for layer in choices:
                 self.assertEqual(read_element(asdict(layer)),layer)
-        self.assertGreaterEqual(count,102)
+        self.assertGreaterEqual(count,115)
         item=make("spectrum","bars",x=.24)
         item.record(.2,item)
         item.record(.8,replace(item,x=.64,opacity=.32))
@@ -127,12 +127,15 @@ class TempoTests(unittest.TestCase):
         loaded=settings_from(json.loads(json.dumps(asdict(settings))))
         features=timed_analysis(raw,loaded,raw)
         np.testing.assert_allclose(features.beat_times,[.20,.7])
-        self.assertAlmostEqual(float(features.drum_pulse[9]),.88)
+        self.assertEqual(float(features.drum_pulse[9]), 0.)
+        self.assertAlmostEqual(float(features.drum_pulse[12]),.88)
         self.assertAlmostEqual(float(features.beat_strength[12]),.88)
         independent=timed_analysis(raw,replace(settings,drums=False),raw)
         self.assertFalse(independent.beat.any())
-        layer=make("cover","disc",driver="drums",target="scale",amount=.5)
-        self.assertAlmostEqual(modulate(layer,independent,9,.15,0.).scale,1.44)
+        layer=make("cover","disc",driver="drums",target="opacity",opacity=.5,amount=.5)
+        self.assertAlmostEqual(modulate(layer,independent,12,.20,0.).opacity,.94)
+        # A hand-drawn event without measured PCM should not pulse the zoom.
+        self.assertEqual(modulate(replace(layer,target="scale"),independent,12,.20,1.).scale,1.)
         self.assertIsNone(raw.drum_pulse)
         with self.assertRaises(ValueError):
             settings_from({"mode":"auto","hits":[[.1,"unknown",.6]]})

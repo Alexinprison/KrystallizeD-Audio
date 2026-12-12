@@ -7,15 +7,19 @@ from pathlib import Path
 
 from PIL import Image
 
-from .camera_curve import DEFAULT_THRESHOLD, validate_curve
+from .background import MEDIA, validate_framing, video_duration
+
+from .camera_curve import CAMERA_MODES, DEFAULT_THRESHOLD, validate_curve
+from .rhythm import BEAT_SOURCES
 from .midi import MAX_NOTES
+from .scene_keys import validate_tracks
 
 THEMES = {"prism": "棱镜", "voltage": "电弧", "eclipse": "月蚀", "legacy": "经典"}
 LEVELS = {"low": "低", "medium": "中", "high": "高"}
 ALIGNS = {"left": "左对齐", "center": "居中"}
 FONTS = {"modern": "现代无衬线", "classic": "经典衬线"}
 EDGE_STYLES = {"outline": "描边", "shadow": "阴影"}
-BACKGROUNDS = {"gradient": "渐变", "cover": "封面", "image": "自选图片"}
+BACKGROUNDS = {"gradient": "渐变", "cover": "封面", "image": "自选图片", "video": "自选视频"}
 _GAIN = {"low": .52, "medium": 1., "high": 1.48}
 
 
@@ -37,6 +41,10 @@ class Effects:
     edge_style: str = "outline"
     background: str = "gradient"
     image: str = ""
+    media_fit: str = "fill"
+    media_x: float = .5
+    media_y: float = .5
+    media_zoom: float = 1.
     safe_area_debug: bool = False
 
     drift: float = _control("光斑漂移", .60)
@@ -49,6 +57,8 @@ class Effects:
     push_threshold: float = DEFAULT_THRESHOLD
     push_curve: list[list[float]] = field(default_factory=list)
     camera_mode: str = "audio"
+    push_smoothing: float = .05
+    beat_source: str = "hybrid"
     push_attack: float = 0.
     push_sustain: float = 0.
     push_decay: float | None = None
@@ -83,6 +93,10 @@ class Effects:
     shake_period: float = _control("抖动间隔", .16, .08, .6)
     grain_period: float = _control("颗粒间隔", .05, .016, .5)
     shutter: float = _control("模糊曝光", .022, .001, .08)
+    brightness: float = _control("亮度", 1., 0., 2.)
+    contrast: float = _control("对比度", 1., 0., 2.)
+    saturation: float = _control("饱和度", 1., 0., 2.)
+    scene_keys: dict[str, list[list[float]]] = field(default_factory=dict)
 
     def amount(self, name: str) -> float:
         # Letter spacing is a typographic metric, independent of the motion preset.
@@ -91,9 +105,12 @@ class Effects:
 
     def _validate_camera(self):
         validate_curve(self.push_threshold, self.push_curve)
-        if self.camera_mode not in ("audio", "trigger"):
-            raise ValueError("镜头模式须为 Audio 或 Trigger。")
+        if not isinstance(self.camera_mode, str) or self.camera_mode not in CAMERA_MODES:
+            raise ValueError("镜头模式须为电平、下拍、起音或 MIDI。")
+        if not isinstance(self.beat_source, str) or self.beat_source not in BEAT_SOURCES:
+            raise ValueError("请选择有效的节拍判定方式。")
         for value, name, low, high in (
+            (self.push_smoothing, "镜头平滑度", 0., 1.),
             (self.push_attack, "镜头起音", 0., 2.),
             (self.push_sustain, "峰值保持时间", 0., 3.),
             (self.decay if self.push_decay is None else self.push_decay, "镜头回落", .02, 5.),
@@ -121,16 +138,22 @@ class Effects:
                 or type(self.image) is not str):
             raise ValueError("无效的特效、排版或背景选项。")
         self._validate_camera()
+        validate_tracks(self.scene_keys, SCENE_RANGES)
         for key, (label, lo, hi) in RANGES.items():
             value = getattr(self, key)
             if type(value) not in (float, int) or not lo <= value <= hi:
                 raise ValueError(f"{label}应在 {lo:g} 到 {hi:g} 之间。")
-        if self.background == "image":
+        validate_framing(self)
+        if self.background in MEDIA:
             if not self.image:
-                raise ValueError("请选择背景图片，或使用 --background-image 指定文件。")
+                raise ValueError(f"请选择背景素材，或使用 --background-{self.background} 指定文件。")
             path = Path(self.image).expanduser()
             if directory and not path.is_absolute():
                 path = directory / path
+            if self.background == "video":
+                video_duration(path)
+                self.image = str(path.resolve())
+                return
             try:
                 with Image.open(path) as image:
                     image.thumbnail((128, 128))
@@ -141,3 +164,5 @@ class Effects:
 
 
 RANGES = {f.name: f.metadata["range"] for f in fields(Effects) if "range" in f.metadata}
+SCENE_RANGES = {"response": ("节拍响应", 0., 2.), **RANGES}
+COLOR_CONTROLS = ("brightness", "contrast", "saturation")

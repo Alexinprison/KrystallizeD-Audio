@@ -252,6 +252,13 @@ class TempoDialog(QDialog):
         fields.addWidget(at)
         fields.addWidget(label("速度 BPM", MUTED, 11))
         fields.addStretch()
+        fields.addWidget(label("每小节", MUTED, 11))
+        self.meter = Choice({n: f"{n} 拍" for n in range(2, 13)}, lambda _: None)
+        self.meter.select(host.beats.beats_per_bar)
+        self.meter.setAccessibleName("每小节拍数")
+        self.meter.setToolTip("每段从第一拍开始，按此拍数标记小节下拍。")
+        self.meter.setFixedSize(75, 25)
+        fields.addWidget(self.meter)
         fields.addWidget(button("＋ 添加变速点", self.add_at_cursor, tip="按上方光标所在时间添加一段", height=25))
         detail.addLayout(fields)
         self.list_area = QScrollArea()
@@ -461,6 +468,7 @@ class TempoDialog(QDialog):
         self.method = self.methods.currentData()
         points.sort(key=lambda item: item.start)
         self.settings = BeatSettings(mode=self.mode, offset=float(self.shift.value()),
+                                     beats_per_bar=self.meter.currentData(),
                                      segments=points, drums=self.drums.isChecked(),
                                      drum_offset=round(offset*1000), hits=self.host.beats.hits)
         super().accept()

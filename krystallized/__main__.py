@@ -10,10 +10,13 @@ from pathlib import Path
 
 from PIL import ImageFile
 
+from .background import FITS, MEDIA, framing, protect_media, set_media
 from .effects import ALIGNS, BACKGROUNDS, EDGE_STYLES, FONTS, LEVELS, RANGES
 from .demo import write_demo
+from .camera_curve import CAMERA_MODES
+from .rhythm import BEAT_SOURCES
 from .layout import MODES, PALETTES, THEMES, load_layout, theme_preset
-from .project import AUDIO_MODES, PROFILES, Project, load_cover
+from .project import AUDIO_MODES, PROFILES, Project, clip_duration, load_cover
 from .render import Renderer
 
 
@@ -35,6 +38,8 @@ def _parser():
         p.add_argument("--first-beat",type=float,default=0.,help="手动第一拍时间，单位秒")
         p.add_argument("--tempo-map",type=Path,help="加载从编辑器保存的分段节拍图")
         p.add_argument("--beat-offset",type=float,help="全局节拍偏移毫秒，正值延后")
+        p.add_argument("--beats-per-bar", type=int, help="手动模式下每小节拍数，2–12，默认 4")
+        p.add_argument("--beat-source", choices=BEAT_SOURCES, help="节拍判定，默认结合下拍与起音")
         group=p.add_mutually_exclusive_group()
         group.add_argument("--drum-track",type=Path,help="已有的独立鼓组音频")
         group.add_argument("--separate-drums",choices=("fast","studio"),help="快速分离 fast 或自备模型精细分离 studio")
@@ -57,18 +62,25 @@ def _parser():
         style.add_argument("--edge-style", choices=EDGE_STYLES, help="单层描边或阴影")
         style.add_argument("--safe-area-debug", action=argparse.BooleanOptionalAction, default=None,
                            help="在输出画面绘制安全区参考线")
-        style.add_argument("--background", choices=BACKGROUNDS, help="渐变、封面或外部图片")
-        style.add_argument("--background-image", type=Path, help="使用指定图片作为背景")
+        style.add_argument("--background", choices=BACKGROUNDS, help="渐变、封面、图片或视频")
+        media = style.add_mutually_exclusive_group()
+        media.add_argument("--background-image", type=Path, help="使用指定图片作为背景")
+        media.add_argument("--background-video", type=Path, help="使用静音循环视频背景")
+        style.add_argument("--background-fit", choices=FITS, help="铺满裁剪 fill 或完整显示 fit")
+        style.add_argument("--background-focus", type=float, nargs=2, metavar=("X", "Y"),
+                           help="横纵取景位置，0 到 1，默认 0.5 0.5")
+        style.add_argument("--background-zoom", type=float, help="背景缩放 1 到 4 倍")
         style.add_argument("--intensity", choices=LEVELS, help="全部特效的强度档位")
-        controls = p.add_argument_group("特效强度与时间", "强度范围 0–1，设为 0 关闭。时间参数以秒计。")
-        controls.add_argument("--camera-mode", choices=("audio", "trigger"), help="跟随鼓组电平或 MIDI 音符")
-        controls.add_argument("--camera-midi", type=Path, help="导入 MIDI 文件并启用 Trigger")
+        controls = p.add_argument_group("特效强度与时间", "强度范围见各项说明。时间参数默认以秒计。")
+        controls.add_argument("--camera-mode", choices=CAMERA_MODES, help="电平曲线、下拍、起音或 MIDI")
+        controls.add_argument("--push-smoothing", type=float, help="电平曲线平滑时间，0–1 秒，0 即时")
+        controls.add_argument("--camera-midi", type=Path, help="导入 MIDI 文件并启用 MIDI 推进")
         controls.add_argument("--midi-offset", type=float, metavar="MS", help="MIDI 偏移毫秒，正值延后")
         controls.add_argument("--push-attack", type=float, help="从触发到镜头峰值的秒数 (0–2)")
         controls.add_argument("--push-sustain", type=float, help="镜头峰值保持秒数 (0–3)")
         controls.add_argument("--push-decay", type=float, help="镜头回落秒数 (0.02–5)，默认跟随节拍回弹")
         controls.add_argument("--push-threshold", type=float, metavar="DBFS",
-                              help="鼓轨镜头推进阈值，单位 dBFS")
+                              help="镜头推进电平阈值，单位 dBFS")
         for key, (label, lo, hi) in RANGES.items():
             flag = "--" + key.replace("_", "-")
             controls.add_argument(flag, type=float, metavar="N", help=f"{label} ({lo:g}–{hi:g})")
@@ -107,6 +119,10 @@ def _timing(song,args):
         settings=BeatSettings()
     if args.beat_offset is not None:
         settings.offset=args.beat_offset
+    if args.beats_per_bar is not None:
+        if settings.mode != "manual":
+            raise ValueError("--beats-per-bar 需要 --bpm 或手动节拍图。")
+        settings.beats_per_bar = args.beats_per_bar
     if args.drum_offset is not None:
         settings.drum_offset=args.drum_offset
     settings.validate()
@@ -133,6 +149,48 @@ def _timing(song,args):
     if settings.drums and stem is None:
         raise ValueError("节拍图启用了鼓组，请指定 --drum-track 或 --separate-drums。")
     song.analysis=timed_analysis(song.analysis,settings,stem)
+
+
+def _background(args, layout):
+    source = args.background_image or args.background_video
+    crop = args.background_fit or args.background_focus or args.background_zoom is not None
+    if not (source or crop or args.background):
+        return
+    fx = layout.fx
+    # A free composition draws its own layers and ignores the native scene plate.
+    free = layout.composition is not None and not any(e.native == "background" for e in layout.composition)
+    layer = None
+    if free:
+        layer = next((e for e in reversed(layout.composition) if e.kind == "background" and e.visible), None)
+        if layer and not source and layer.style in MEDIA:
+            set_media(fx, layer.style, layer.image, framing(layer))
+    if source:
+        kind = "video" if args.background_video else "image"
+        if args.background and args.background != kind:
+            raise ValueError(f"--background-{kind} 与 --background 的类型不一致。")
+        fx.background, fx.image = kind, str(source)
+    elif args.background:
+        fx.background = args.background
+    if crop and fx.background not in MEDIA:
+        raise ValueError("请先指定需要裁剪的图片或视频背景。")
+    if args.background_fit:
+        fx.media_fit = args.background_fit
+    if args.background_focus:
+        fx.media_x, fx.media_y = args.background_focus
+    if args.background_zoom is not None:
+        fx.media_zoom = args.background_zoom
+    fx.validate()
+    layout.sync_backdrop()
+    if free:
+        from .catalog import make
+        if layer is None:
+            layer = make("background", "image")
+            layout.composition.insert(0, layer)
+        if fx.background in MEDIA:
+            set_media(layer, fx.background, fx.image, framing(fx))
+        else:
+            layer.style = "album" if fx.background == "cover" else "gradient"
+            layer.image = ""
 
 
 def _run(args):
@@ -175,28 +233,29 @@ def _run(args):
         if args.layout:
             layout.set_align(args.layout)
         for key in ("intensity", "font", "edge_style", "safe_area_debug", "background", "push_threshold",
-                    "camera_mode", "push_attack", "push_sustain", "push_decay", *RANGES):
+                    "camera_mode", "beat_source", "push_smoothing", "push_attack", "push_sustain", "push_decay", *RANGES):
             value = getattr(args, key)
             if value is not None:
                 setattr(layout.fx, key, value)
+                # An explicit command-line value overrides just this animation.
+                layout.fx.scene_keys.pop(key, None)
         if args.camera_midi:
-            if args.camera_mode == "audio":
-                raise ValueError("--camera-midi 仅用于 Trigger 模式。")
+            if args.camera_mode not in (None, "trigger"):
+                raise ValueError("--camera-midi 仅用于 MIDI 模式（--camera-mode trigger）。")
             from .midi import read_midi
             layout.fx.midi_notes = read_midi(args.camera_midi)
             layout.fx.midi_name = args.camera_midi.name
             layout.fx.camera_mode = "trigger"
         if args.midi_offset is not None:
             layout.fx.midi_offset = args.midi_offset / 1000
-        if args.background_image:
-            if args.background and args.background != "image":
-                raise ValueError("--background-image 只可与图片背景一起使用。")
-            layout.fx.background = "image"
-            layout.fx.image = str(args.background_image)
+        _background(args, layout)
         layout.fx.validate()
-        if layout.fx.background == "image" and output.exists() and output.samefile(layout.fx.image):
-            raise ValueError("输出不能覆盖背景图片。")
-        song = Project.open(args.input, args.seconds, _report("分析音频"))
+        protect_media(layout, output)
+        # Keyframe times use the whole song. Limiting analysis to a short
+        # preview would squeeze the entire animation into that excerpt.
+        animated = layout.fx.scene_keys or any(e.keys for e in layout.composition or ())
+        song = Project.open(args.input, None if animated else args.seconds, _report("分析音频"))
+        duration = clip_duration(args.seconds, song.analysis.duration)
         _timing(song,args)
         song.track.title = args.title or song.track.title
         song.track.artist = args.artist or song.track.artist
@@ -207,14 +266,17 @@ def _run(args):
             output.parent.mkdir(parents=True, exist_ok=True)
             if args.medley:
                 from .medley import Medley
-                image = Medley(song.analysis, song.track, size, camera=layout.fx).frame(args.at)
+                view = Medley(song.analysis, song.track, size, duration, camera=layout.fx)
             else:
-                image = Renderer(song.analysis, song.track, layout, size).frame(args.at)
-            image.save(output)
+                view = Renderer(song.analysis, song.track, layout, size, duration)
+            try:
+                view.frame(args.at).save(output)
+            finally:
+                view.close()
         else:
-            print(f"{size[0]}×{size[1]} · {fps} fps · {song.analysis.duration:.3f} s", file=sys.stderr)
-            song.export(output, layout, args.profile, audio_mode=args.audio, progress=_report("编码视频"),
-                        medley=args.medley)
+            print(f"{size[0]}×{size[1]} · {fps} fps · {duration:.3f} s", file=sys.stderr)
+            song.export(output, layout, args.profile, seconds=duration, audio_mode=args.audio,
+                        progress=_report("编码视频"), medley=args.medley)
     print(output.absolute())
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from bisect import bisect_right
+from dataclasses import replace
 import math
 
 import cv2
@@ -9,10 +10,13 @@ import numpy as np
 from PIL import Image
 
 from .analysis import Analysis
+from .background import MEDIA, framing, set_media
 from .camera_curve import camera_decay
+from .effects import COLOR_CONTROLS
 from .layout import theme_preset
 from .media import Track
-from .render import Renderer
+from .render import Renderer, grade
+from .scene_keys import sample
 
 
 _THEMES = ("prism", "voltage", "eclipse")
@@ -104,16 +108,21 @@ class Medley:
         self.shots = tuple(_THEMES[i % len(_THEMES)] for i in range(len(self.cuts)+1))
         self.beat = min(.6, 60/analysis.bpm) if analysis.bpm > 0 else .5
         self.renderers = {}
+        self.color = camera
         self.focus = {"prism": (.34, .50), "voltage": (.62, .51)}
         for key in dict.fromkeys(self.shots):
             layout = theme_preset(key)
-            if camera is not None and (camera.camera_mode == "trigger" or
-                                       getattr(analysis, "drum_db", None) is not None):
+            if camera is not None:
+                if camera.background in MEDIA:
+                    set_media(layout.fx, camera.background, camera.image, framing(camera))
+                layout.fx.scene_keys = {k: points for k, points in camera.scene_keys.items()
+                                        if k not in COLOR_CONTROLS}
                 # Resolve gain and linked decay before changing themes. Leave
                 # each theme's own pulse, shake and lighting presets intact.
                 layout.fx.push = camera.amount("push")
                 layout.fx.push_decay = camera_decay(camera)
-                for attr in ("camera_mode", "midi_notes", "midi_name", "midi_offset",
+                for attr in ("camera_mode", "beat_source", "push_smoothing",
+                             "midi_notes", "midi_name", "midi_offset",
                              "push_attack", "push_sustain", "push_curve", "push_threshold"):
                     setattr(layout.fx, attr, getattr(camera, attr))
             layout.fx.opener = 3.6 if key == "prism" and self.duration >= 5 else 0.
@@ -124,8 +133,21 @@ class Medley:
                 self.focus[key] = lens.x, lens.y
             self.renderers[key] = Renderer(analysis, track, layout, size, self.duration)
 
+    def close(self):
+        for renderer in self.renderers.values():
+            renderer.close()
+
     def frame(self, seconds: float) -> Image.Image:
         t = max(0., min(self.duration, seconds))
+        img = self._cut_frame(t)
+        if self.color is None:
+            return img
+        # Apply the grade once, after the transition has added its light flare.
+        values = {k: sample(self.color.scene_keys[k], t / self.audio.duration)
+                  for k in COLOR_CONTROLS if k in self.color.scene_keys}
+        return grade(img, replace(self.color, **values) if values else self.color)
+
+    def _cut_frame(self, t):
         shot = bisect_right(self.cuts, t)
         image = self.renderers[self.shots[shot]].frame(t)
         for index in (shot-1, shot):

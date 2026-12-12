@@ -22,14 +22,18 @@ from PySide6.QtWidgets import (
 from .free_editor import LayerCanvas,LayerCommands
 from .free_widgets import LayerStack,LayerInspector
 from .sound_editor import SoundCommands
+from .background import MEDIA, VIDEO_EXTENSIONS, set_media
+from .crop_dialog import pick_background
 from .catalog import make
 from .compositor import read_picture
 from .artwork import theme_art
 from .templates import TemplateCommands
+from .tempo_button import TempoButton
 from .media import AUDIO_EXTENSIONS
 from .playback import Player
 from .project import AUDIO_MODES, Project, clip_duration, load_cover
 from .render import Renderer
+from .scene_keys import record, sample_scene
 from .studio_controls import SceneInspector
 from .studio_widgets import (
     ACCENT, ASSETS, BG, DECK, FACE, INK, MONO, MUTED, TEXT,
@@ -100,7 +104,9 @@ class Canvas(LayerCanvas,QWidget):
             p.setPen(QColor(INK))
             p.setFont(font(17, 600))
             text = "松开以加载模板" if self.dropping.suffix.lower() == ".json" else "松开以导入音频"
-            if self.dropping.suffix.lower() not in (*AUDIO_EXTENSIONS,".json"):
+            if self.dropping.suffix.lower() in VIDEO_EXTENSIONS:
+                text = "松开以添加视频背景"
+            elif self.dropping.suffix.lower() not in (*AUDIO_EXTENSIONS,".json"):
                 text="松开以添加图片图层"
             p.drawText(v.translated(0, 6), Qt.AlignmentFlag.AlignCenter, text)
             p.setFont(font(12))
@@ -146,6 +152,8 @@ class Canvas(LayerCanvas,QWidget):
             s.change_cover()
         elif e.kind == "image":
             s.choose_image()
+        elif e.kind == "background":
+            s.choose_image(reframe=e.style in MEDIA and bool(e.image))
         elif e.kind == "text" and e.style in ("artist","title","artist_title"):
             s.edit_info()
         elif e.kind == "text" and e.style == "custom":
@@ -241,6 +249,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self._render_key = None
         self.player = Player()
         self.stop = threading.Event()
+        self._view = None
         self.preview_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="monitor")
         self.preview_ready.connect(self._show_image)
         self.progress_changed.connect(self._progress)
@@ -357,7 +366,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         trailing.addWidget(self.loop)
         self.drums_button=button("鼓轨  ▾",self.drum_menu,tip="分离、导入和试听鼓组  ·  预分析",kind="quiet",height=29)
         trailing.addWidget(self.drums_button)
-        self.bpm=button("设置 BPM",self.edit_tempo,tip="手动输入速度、变速点和时间偏移",kind="quiet",height=29)
+        self.bpm = TempoButton(self.edit_tempo)
         self.bpm.setFont(font(11,600,name=MONO))
         trailing.addWidget(self.bpm)
         self.right_line = rule(True)
@@ -442,7 +451,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             "← / →      后退 / 前进一秒\nShift + 拖动时间轴      吸附节拍\n\nF      专注模式\n"
             "G      安全区预览\nShift + 拖动画面      移动已选图层\n滚轮      缩放已选图层\n"
             "模板编辑中\nCtrl+D  复制图层    Delete  删除    F2  重命名\n"
-            "Ctrl+L  添加图层    Alt+↑/↓  调序\n\nCtrl+K  关键帧\n"
+            "Ctrl+L  添加图层    Alt+↑/↓  调序\n\nCtrl+K  添加当前图层或场景参数的关键帧\n"
             "Ctrl+B  分段 BPM    Ctrl+M  鼓轨与分析\n"
             "双击滑杆      恢复默认值\n点击效果名称      开关该效果\n点击数值      输入精确值")
 
@@ -555,9 +564,17 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.redraw()
 
     def set_value(self, key, value, coalesce=False):
-        if key == "background" and value == "image" and not Path(self.scene.fx.image).is_file():
-            self.change_background()
+        if key in self.scene.fx.scene_keys:
+            self.pause()
+            self.remember(("scene", key, self.position) if coalesce else None)
+            record(self.scene, key, value, self.position, self.duration)
+            self.redraw()
             return
+        if key == "background" and value in MEDIA:
+            file = Path(self.scene.fx.image)
+            if not file.is_file() or (file.suffix.lower() in VIDEO_EXTENSIONS) != (value == "video"):
+                self.change_background(value)
+                return
         self.remember((self.selected, key) if coalesce else None)
         if key == "align":
             self.scene.set_align(value)
@@ -574,10 +591,15 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             self.redraw()
 
     def reset_controls(self, keys):
+        if any(key in self.scene.fx.scene_keys for key in keys):
+            self.pause()
         self.remember()
-        preset = self.template.defaults
+        preset = sample_scene(self.template.defaults, self.position/self.duration)
         for key in keys:
-            if key == "response":
+            if key in self.scene.fx.scene_keys:
+                value = preset.response if key == "response" else getattr(preset.fx, key)
+                record(self.scene, key, value, self.position, self.duration)
+            elif key == "response":
                 self.scene.response = preset.response
             else:
                 setattr(self.scene.fx, key, getattr(preset.fx, key))
@@ -615,6 +637,8 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
     def redraw(self):
         if hasattr(self,"inspector"):
             self.inspector.sync_values()
+        if hasattr(self, "scene_inspector") and self.scene_inspector.isVisible():
+            self.scene_inspector.sync_values()
         self.tempo_label()
         self.clock.setText(timecode(self.position))
         self.timeline.position = self.position
@@ -640,6 +664,8 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         def draw():
             key = id(analysis), id(track.cover), scene, track.title, track.artist, size
             if self._render_key != key:
+                if self._view is not None:
+                    self._view.close()
                 self._view = Renderer(analysis, track, scene, size)
                 self._render_key = key
             return pil_image(self._view.frame(t))
@@ -743,17 +769,14 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.status.show()
         self.notify_timer.start(4100)
 
-    def change_background(self):
-        name, _ = QFileDialog.getOpenFileName(self, "导入背景图片", "", PICTURES)
-        if name:
-            try:
-                load_cover(Path(name))
-                self.remember()
-                self.scene.fx.background, self.scene.fx.image = "image", name
-                self.scene.sync_backdrop()
-                self._render_key = None
-            except ValueError as exc:
-                QMessageBox.warning(self, "背景图片错误", str(exc))
+    def change_background(self, kind=None, *, reframe=False):
+        fx = self.scene.fx
+        info = pick_background(self, kind, current=fx if reframe else None)
+        if info:
+            self.remember()
+            set_media(fx, *info)
+            self.scene.sync_backdrop()
+            self._render_key = None
         self.sync()
 
     def change_cover(self):
@@ -787,7 +810,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             return
         path = Path(urls[0].toLocalFile())
         if path.suffix.lower() in (*AUDIO_EXTENSIONS, ".json") or (
-                self.editing and path.suffix.lower() in (".png",".jpg",".jpeg",".bmp",".webp")):
+                self.editing and path.suffix.lower() in (".png",".jpg",".jpeg",".bmp",".webp",*VIDEO_EXTENSIONS)):
             self.canvas.dropping = path
             self.canvas.update()
             event.acceptProposedAction()
@@ -807,6 +830,12 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             self.import_template(path)
         elif path.suffix.lower() in AUDIO_EXTENSIONS:
             self.open(path)
+        elif self.editing and path.suffix.lower() in VIDEO_EXTENSIONS:
+            info = pick_background(self, path=path)
+            if info:
+                layer = make("background", "video", name=path.stem[:64])
+                set_media(layer, *info)
+                self.insert(layer)
         elif self.editing:
             try:
                 read_picture(path)
@@ -928,6 +957,9 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.closing = True
         self.pause()
         self.preview_pool.shutdown(wait=True, cancel_futures=True)
+        if self._view is not None:
+            self._view.close()
+            self._view = None
         self.audio_cache.cleanup()
         event.accept()
 

@@ -32,6 +32,7 @@ EXAMPLES = ("Camera.mid", "Remix.json", "free.json", "DrumSketch.json")
 SCREENSHOTS = (
     "gallery.png", "manual.png", "tempo.png", "studio4.png",
     "preflight.png", "camera.png", "trigger.png", "template-editor.png",
+    "crop.png", "keyframes.png", "downbeat.png", "monitor.png",
 )
 VIDEO = "Freestyle.mp4"
 QUICKSTART = "快速上手.md"

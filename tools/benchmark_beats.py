@@ -110,7 +110,7 @@ def main():
     groups={}
     n=args.length
     print('Evaluation with ONNX network. Unique pairs within',args.tol,'ms. Matched-only median absolute timing error.')
-    print('signal  grid BPM  t0,ms |      3.0 BPM   TP/ref  pred  F1      MedAE  |      4.0 BPM   TP/ref  pred  F1      MedAE')
+    print('signal  grid BPM  t0,ms |      DSP BPM   TP/ref  pred  F1      MedAE  |      Full BPM   TP/ref  pred  F1      MedAE')
     for mode in args.modes:
         for j,bpm in enumerate(args.bpms):
             if mode=='step':

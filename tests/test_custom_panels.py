@@ -159,6 +159,8 @@ class CustomPanelTests(unittest.TestCase):
     def test_tempo_map_tap_offsets_and_import(self):
         d = TempoDialog(self.host)
         d.modes.buttons["manual"].click()
+        self.assertEqual(d.meter.currentData(), 4)
+        d.meter.select(3)
         d.rows[0].start.setText("0.144")
         with patch("krystallized.tempo_dialog.monotonic", side_effect=(0., .5, 1., 1.5, 2.)):
             for _ in range(5):
@@ -176,6 +178,7 @@ class CustomPanelTests(unittest.TestCase):
         self.assertEqual(d.result(), d.DialogCode.Accepted)
         self.assertEqual((d.method, d.action), ("fast", "import"))
         self.assertTrue(d.settings.drums)
+        self.assertEqual(d.settings.beats_per_bar, 3)
         self.assertEqual(d.settings.drum_offset, 2321)
         self.assertEqual(d.settings.segments, [Segment(.144, 120), Segment(7, 150), Segment(14, 92)])
         adjusted = timed_analysis(self.audio, d.settings)

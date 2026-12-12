@@ -6,9 +6,9 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
-from PIL import Image, ImageOps
 
 from .artwork import theme_art
+from .background import VideoFrames, frame_media, framing
 from .scene import _load_image
 
 # Work at half 720p. Subpixel filtering, depth of field, light shafts and
@@ -57,9 +57,8 @@ class Score:
         self.short = mean(.27)
         self.lift = np.clip((self.short - mean(3.3)) * 2.2, 0., 1.)
         # Last accent is found by sample index, independent of render order.
-        strong = (aa.beat_strength >= .42) | (aa.beat & (aa.bass > .23))
-        if strong.sum() < 2:
-            strong = aa.onset > .30
+        # Match the selected beat source even if a passage has no downbeats.
+        strong = aa.beat_strength >= .42
         self.indices = np.maximum.accumulate(np.where(strong, np.arange(len(strong)), -1))
         self.beats = np.cumsum(aa.beat)
         self.travel = np.cumsum(.34*aa.bass+.26*aa.rms+.76*aa.pulse, dtype=np.float64)/aa.fps
@@ -99,23 +98,27 @@ class Atmosphere:
     def __init__(self, size):
         self.size = size
         self._key = self._image = self._path = None
+        self.video = VideoFrames((W,H))
 
-    def _prepare(self, track, fx, palette, box):
+    def _prepare(self, track, fx, palette, box, seconds):
         if box and fx.background == "image":
             if self._path != fx.image:
                 self._image = _load_image(fx.image)
                 self._path = fx.image
             src = self._image
+        elif box and fx.background == "video":
+            src = self.video.frame(fx.image, seconds)
         elif box and fx.background == "cover":
             src = track.cover or theme_art(fx.theme)
         else:
             src = None
-        key = (box, fx.theme, palette, id(src), fx.amount("vignette"))
+        crop = framing(fx) if fx.background in ("image", "video") else {}
+        key = (box, fx.theme, palette, id(src), fx.amount("vignette"), tuple(crop.values()))
         if self._key == key:
             return
         self._key, self._source = key, src
         if src is not None:
-            plate = ImageOps.fit(src, (W,H), Image.Resampling.LANCZOS)
+            plate = frame_media(src, (W,H), **crop)
             p = np.asarray(plate)
         else:
             p = np.full((H,W,3), palette[0], np.uint8)
@@ -142,7 +145,7 @@ class Atmosphere:
         self.band = np.repeat((smooth((.356 - abs(_V))/.011)*255).astype(np.uint8)[:,:,None],3,axis=2)
 
     def draw(self, boxes, track, fx, palette, c, ring):
-        self._prepare(track, fx, palette, boxes.get("background"))
+        self._prepare(track, fx, palette, boxes.get("background"), c.t)
         wh = self.size
         dark, light, primary, accent = palette
         depth = fx.amount("depth")

@@ -1,16 +1,20 @@
-"""Seekable drum-level and MIDI envelopes for camera zoom."""
+"""Seekable level mapping and beat, onset or MIDI envelopes for camera zoom."""
 from __future__ import annotations
 
 from bisect import bisect_right
+from functools import lru_cache
 import math
 
 import numpy as np
+
+from .rhythm import event_times
 
 DEFAULT_THRESHOLD = -36.
 MIN_THRESHOLD = -60.
 MAX_THRESHOLD = -1.
 MAX_POINTS = 32
 MAX_ZOOM = .035
+CAMERA_MODES = {"audio": "Audio · 电平", "downbeat": "下拍", "onset": "起音", "trigger": "MIDI"}
 
 
 def validate_curve(threshold, points):
@@ -52,14 +56,12 @@ def camera_decay(fx):
     return fx.decay if fx.push_decay is None else fx.push_decay
 
 
-def trigger_amplitude(fx, seconds):
+def event_amplitude(fx, notes, t):
     """Maximum of all active Note On envelopes, independent of playback order.
 
     As every note has the same peak, only the latest note to reach its
     plateau and the earliest note still attacking can produce this maximum.
     """
-    notes = fx.midi_notes
-    t = seconds - fx.midi_offset
     peak_time = t - fx.push_attack
     # Allow roundoff at exact onsets, e.g. 0.3 - 0.1.
     split = bisect_right(notes, peak_time + 1e-10)
@@ -74,30 +76,74 @@ def trigger_amplitude(fx, seconds):
     return .5 + .5*math.cos(math.pi*phase)
 
 
-def drum_amplitude(audio, fx, seconds):
-    """Apply the same attack, hold and return to each level measurement.
+def trigger_amplitude(fx, seconds):
+    return event_amplitude(fx, fx.midi_notes, seconds - fx.midi_offset)
 
-    With zero attack, preserve the original one-frame interpolation up to
-    the measured peak. A positive attack starts at the measurement instead.
-    """
+
+def level_source(audio, *, independent=False):
+    """Read the active track, or the isolated stem for independent drum layers."""
     db = getattr(audio, "drum_db", None)
+    if independent:
+        return db if db is not None else getattr(audio, "stem_db", None)
+    return db if db is not None else getattr(audio, "rms_db", None)
+
+
+def _sample(db, pos):
+    left = int(pos)
+    if left + 1 >= len(db):
+        return float(db[left])
+    return float(db[left]) + (pos-left)*(float(db[left+1])-float(db[left]))
+
+
+def meter_db(audio, seconds, *, independent=False):
+    db = level_source(audio, independent=independent)
     if db is None:
         return None
-    if not fx.push:
+    pos = round((seconds - audio.drum_delay)*audio.fps, 9)
+    return _sample(db, pos) if 0 <= pos < len(db) else -120.
+
+
+@lru_cache(maxsize=32)
+def _weights(fps, smoothing):
+    # A finite tail of six time constants makes random access deterministic.
+    tau = fps*smoothing
+    weights = np.exp(-np.arange(math.ceil(6*tau)+1)/tau)
+    return weights / weights.sum()
+
+
+def drum_amplitude(audio, fx, seconds, *, independent=False):
+    """Map level directly through the drawn curve and smooth the output.
+
+    Audio has no gate-triggered pulse, peak hold, attack or release. The same
+    mapping drives the editor meter, layer scaling, shutter and video samples.
+    """
+    db = level_source(audio, independent=independent)
+    if db is None:
+        return None
+    pos = round((seconds - audio.drum_delay)*audio.fps, 9)
+    if not 0 <= pos < len(db):
         return 0.
-    fps = audio.fps
-    pos = (seconds - audio.drum_delay) * fps
-    attack = fx.push_attack * fps
-    hold = fx.push_sustain * fps
-    decay = camera_decay(fx) * fps
-    start = max(0, math.ceil(pos - attack - hold - decay))
-    end = min(len(db), math.floor(pos) + (1 if attack else 2))
-    if start >= end:
-        return 0.
-    levels = db[start:end]
-    if levels.max() <= fx.push_threshold:
-        return 0.
-    age = pos - np.arange(start, end) - attack
-    phase = np.maximum(0., np.maximum(-age / (attack or 1.), (age - hold) / decay))
-    weights = .5 + .5*np.cos(np.pi*phase)
-    return float(np.max(weights * response(levels, fx.push_threshold, fx.push_curve)))
+    if not fx.push_smoothing:
+        return float(response(_sample(db, pos), fx.push_threshold, fx.push_curve))
+    weights = _weights(audio.fps, fx.push_smoothing)
+    def filtered(i):
+        levels = db[max(0, i-len(weights)+1):i+1]
+        values = response(levels, fx.push_threshold, fx.push_curve)
+        # Extend the first sample backwards to avoid fading in a steady tone.
+        result = np.dot(values[::-1], weights[:len(values)])
+        if len(values) < len(weights):
+            result += values[0]*weights[len(values):].sum()
+        return float(result)
+    i = int(pos)
+    current = filtered(i)
+    if pos > i and i+1 < len(db):
+        current += (pos-i)*(filtered(i+1)-current)
+    return current
+
+
+def camera_amplitude(audio, fx, seconds):
+    if fx.camera_mode == "trigger":
+        return trigger_amplitude(fx, seconds)
+    if fx.camera_mode in ("downbeat", "onset"):
+        return event_amplitude(fx, event_times(audio, fx.camera_mode), seconds)
+    return drum_amplitude(audio, fx, seconds)

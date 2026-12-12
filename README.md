@@ -2,24 +2,28 @@
 
 一款在本地运行的音乐可视化编辑器。导入歌曲后，可以让频谱、封面、文字和光效随音乐变化，再把画面和原曲一起导出为 MP4。
 
-[**下载 Windows x64 便携版 4.3.2**](https://github.com/Alexinprison/KrystallizeD-Audio/releases/download/v4.3.2/KrystallizeD-Audio-4.3.2-Windows-x64.zip) · [Windows 使用说明](docs/windows.md) · [示例快速上手](examples/README.md) · [命令行与构建](docs/development.md)
+[**下载 Windows x64 便携版 4.4.0**](https://github.com/Alexinprison/KrystallizeD-Audio/releases/download/v4.4.0/KrystallizeD-Audio-4.4.0-Windows-x64.zip) · [Windows 使用说明](docs/windows.md) · [示例快速上手](examples/README.md) · [命令行与构建](docs/development.md)
 
-![KrystallizeD Audio 4.3 工作区](docs/images/studio4.png)
+| 霓虹飞驰 | 雾谷来信 | 蓝色星冕 |
+| --- | --- | --- |
+| ![霓虹飞驰](docs/images/drive.png) | ![雾谷来信](docs/images/valley.png) | ![蓝色星冕](docs/images/orbit.png) |
+
+**4.4 新增**下拍和起音检测、实时鼓轨电平表、连续缩放曲线、图片与视频取景、场景关键帧和 BPM 翻页。上面三套画面都可以在「模板库」中打开，逐层修改。
 
 ## Windows 上怎么下载和启动？
 
-1. 在 [v4.3.2 发布页](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/v4.3.2) 下载 `KrystallizeD-Audio-4.3.2-Windows-x64.zip`。GitHub 自动生成的 `Source code` 仅供开发使用。
-2. 右键选择「全部解压」，打开 `KrystallizeD Audio 4.3.2` 文件夹，双击 `KrystallizeD Audio.exe`。
+1. 在 [v4.4.0 发布页](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/v4.4.0) 下载 `KrystallizeD-Audio-4.4.0-Windows-x64.zip`。GitHub 自动生成的 `Source code` 仅供开发使用。
+2. 右键选择「全部解压」，打开 `KrystallizeD Audio 4.4` 文件夹，双击 `KrystallizeD Audio.exe`。
 3. 移动或分享时，请保留旁边的 `app`、`runtime` 和 `examples` 文件夹。包内已有节拍检测所需的两个文件，可离线运行，无需安装 Python 或运行 BAT。
 
-**从旧版升级时，请解压到新文件夹，避免带入旧文件。** 4.3.2 保留离线节拍检测，鼓轨默认使用快速分离。由于鼓组分离权重的再分发授权尚未确认，已撤下 4.3.1 的 Windows 包和独立的鼓组模型附件。旧源码用户请先更新到 4.3.2 或更高版本。
+**升级时请解压到新文件夹。** 便携版只附带 Beat This! 节拍检测文件。鼓轨默认使用快速分离，未附带或自动下载鼓组分离权重。旧版用户请勿把原来的模型目录复制到新版本。
 
 ## 第一次打开可以试什么？
 
-- **调画面**。启动后会载入《ToiletCard》和配套的独立鼓轨，从「模板库」选择棱镜、电弧或月蚀。选中图层，在「变换」里调整位置和尺寸，在「音乐」里调整运动幅度。
-- **搭模板**。点「编辑模板」增删图层、调整顺序或替换样式。11 类组件共有 102 个预设，支持自定义参数和关键帧。
-- **对拍**。导入歌曲时可选择预分析。按 `Ctrl+B` 手填 BPM 或添加分段变速点。按 `Ctrl+M` 分离、导入或手绘鼓轨。
-- **导出**。按 `Ctrl+E`，先用 720p30 试导一段，满意后选择 1080p60。鼓轨用于驱动画面，导出音轨沿用原曲。
+1. 启动后会载入 Mameyudoufu 的《ToiletCard》和配套鼓轨。按空格试听，点「模板库 → 霓虹飞驰」，看右下角的速度和画面随音乐变化。
+2. 想换歌，按 `Ctrl+O` 导入并选择是否预分析。按 `Ctrl+B` 可手填 BPM、每小节拍数和变速点。变速时，预览区的 BPM 和画面上的「节拍读数」像计分板一样翻页。
+3. 点「编辑模板」，从 11 类组件、115 个预设中选图层，设置位置、样式、音乐响应和关键帧。按 `Ctrl+S` 保存模板。
+4. 按 `Ctrl+E`，选择「当前布局」，先用 720p30 试导一段，满意后选择 1080p60。视频里的声音来自原曲。
 
 | 棱镜 | 电弧 | 月蚀 |
 | --- | --- | --- |
@@ -31,14 +35,23 @@
 
 需要精细分离时，按 `Ctrl+M` 选「精细分离鼓组 · 自备模型…」，选择自己有权使用且来源可信的兼容 ONNX 文件。程序不会自动下载鼓组权重。文件要求和命令行用法见[开发说明](docs/development.md#怎样使用自备鼓组模型)。
 
-## 镜头怎么跟鼓点或 MIDI 推进？
+## 怎样让画面跟准节奏？
 
-按 `Ctrl+M`，打开「镜头推进曲线」。两种模式都可以调峰值、Attack（起势）、Sustain（保持时间）和 Decay（回落），并随模板保存。
+打开「场景参数 → 风格 → 节拍判定」。默认「下拍 + 起音」突出小节第一拍和声音刚响起的瞬间。持续的人声或旋律干扰画面时，先试「仅下拍」。想保留切分和加花，试「仅起音」。需要均匀律动时选「每拍」。用「节拍响应」调强弱。
 
-- [Audio · 鼓轨](docs/images/camera.png) 是默认模式。镜头跟随鼓声强弱，提升阈值可以滤掉轻微的踩镲。
-- [Trigger · MIDI](docs/images/trigger.png) 按 MIDI 音符的起始时间推进。点「选择 MIDI…」，载入 [Camera.mid](examples/Camera.mid)，点「应用」后按 `Home` 和空格试听。示例选取了 40 个落点，无需额外分离鼓组。
+按 `Ctrl+M` 打开「镜头推进曲线」。镜头和图层可以分别选择跟随的信号。
 
-默认原曲文件为 [Untitled.mp3](krystallized/assets/Untitled.mp3)，编辑器按文件标签显示 Mameyudoufu 的《ToiletCard》。[drum.mp3](krystallized/assets/drum.mp3) 随启动自动对齐。导出视频保留原曲，MIDI 只控制镜头。
+| 想要的效果 | 怎么设置 |
+| --- | --- |
+| 鼓声越响，镜头越近 | 选 [Audio · 电平](docs/images/camera.png)。试听鼓轨，按 dBFS 表画曲线。缩放连续跟随曲线输出，「平滑度」从 50 ms 起试 |
+| 每小节只推近一次 | 选[下拍](docs/images/downbeat.png)。想响应每个清晰的声音起点，改用「起音」 |
+| 指定 40 个落点 | 选 [MIDI](docs/images/trigger.png)，点「选择 MIDI…」，载入 [Camera.mid](examples/Camera.mid)，应用后按 `Home` 和空格 |
+| 只让封面跟随鼓轨大小变化 | 导入独立鼓轨，选中封面，在「音乐」中选「独立鼓组」和「缩放」。其他图层可继续跟随原曲 |
+
+## 怎么换成自己的视频，给场景做渐变？
+
+- **取景**。解锁背景层，在「外观」中选「导入图片或视频」。拖动调整构图，滚轮缩放。竖屏素材可以选[完整显示](docs/images/crop.png)，两侧用模糊画面填充。视频从歌首静音循环。
+- **渐变**。打开「场景参数 → 风格 → 全局调色」，把亮度调到 40%，点击数值旁的[菱形](docs/images/keyframes.png)。把时间轴拖到第 2 秒，再调到 100%，从头播放就能看到渐亮。按 `Ctrl+S` 保存。
 
 ## 怎样从源码运行？
 

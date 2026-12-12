@@ -27,10 +27,15 @@ class DemoTests(unittest.TestCase):
 
     def test_portable_cache_and_invalidation(self):
         features = demo.demo_features()
+        for track in features:
+            self.assertTrue(track.tempo_sections)
         self.addCleanup(demo._features.cache_clear)
         with TemporaryDirectory() as directory, patch.object(demo, "_analyze_demo", return_value=features) as analyze:
             target = Path(directory) / "preview.npz"
             demo.write_demo_cache(target)
+            with np.load(target, allow_pickle=False) as data:
+                self.assertNotIn("mix_tempo_sections", data.files)
+                self.assertNotIn("drum_tempo_sections", data.files)
             analyze.reset_mock()
             demo._features.cache_clear()
             with patch.object(demo, "_CACHE", target):

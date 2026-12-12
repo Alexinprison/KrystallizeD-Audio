@@ -10,6 +10,7 @@ from .artwork import theme_art
 from .atmosphere import Atmosphere, Score
 from .lens import Lens
 from .signal_art import arc, meters
+from .tempo_display import reading
 from .stage_type import overture, titles
 
 
@@ -64,7 +65,7 @@ class Stage:
         rgb = self.background.draw(boxes,track,fx,palette,c,ring)
         self.instruments(renderer, rgb, boxes, palette, c, i)
         img = renderer.scene.finish(rgb,fx,t,bass,pulse,renderer._envelope)
-        bpm=aa.tempo_map.tempo_at(t) if aa.tempo_map else aa.bpm
+        bpm = reading(aa, t)
         end = min(fx.opener,renderer.duration*.25)
         if t < end and ("title" in boxes or "artist" in boxes):
             plate = img

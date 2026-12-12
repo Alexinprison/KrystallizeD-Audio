@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QStackedWidget, QStyle, QStyledItemDelegate,
 )
 
+from .background import VIDEO_EXTENSIONS, video_duration
 from .catalog import load_look, recipes, save_look
 from .composition import KINDS, STYLES
 from .studio_widgets import (
@@ -29,15 +30,19 @@ _INVALID = (ValueError, OSError, RecursionError, Image.DecompressionBombError)
 
 
 def store_look(folder, layer, name, *, _assets="assets") -> Path:
-    """Keep a private copy of each image. Moving the preset tree preserves it."""
+    """Keep a private copy of each image or video when moving the preset tree."""
     folder = Path(folder)
     copy = None
     if layer.image:
         source = Path(layer.image).expanduser()
-        with Image.open(source) as img:
-            suffix = {"JPEG": ".jpg", "WEBP": ".webp", "PNG": ".png",
-                      "BMP": ".bmp", "GIF": ".gif", "TIFF": ".tif"}.get(img.format, ".img")
-            img.verify()
+        suffix = source.suffix.lower()
+        if layer.kind == "background" and layer.style != "image" and suffix in VIDEO_EXTENSIONS:
+            video_duration(source)
+        else:
+            with Image.open(source) as img:
+                suffix = {"JPEG": ".jpg", "WEBP": ".webp", "PNG": ".png",
+                          "BMP": ".bmp", "GIF": ".gif", "TIFF": ".tif"}.get(img.format, ".img")
+                img.verify()
         dest = folder/_assets
         dest.mkdir(exist_ok=True, parents=True)
         if dest.is_symlink():
@@ -65,7 +70,7 @@ def _export(path, layer):
     if path.suffix.lower() != ".json":
         raise ValueError("请使用 .json 扩展名。")
     if layer.image and path.exists() and path.samefile(layer.image):
-        raise ValueError("不能覆盖预设使用的图片。")
+        raise ValueError("不能覆盖预设使用的素材。")
     temp = store_look(path.parent, layer, layer.name, _assets=path.stem+".assets")
     try:
         os.replace(temp, path)
@@ -331,7 +336,7 @@ class Gallery(QDialog):
             if query:
                 empty = "没有匹配的"+KINDS[self.kind]+"预设"
             elif self.unavailable:
-                empty = "未找到可用的预设，请检查文件及关联图片。"
+                empty = "未找到可用的预设，请检查文件及关联素材。"
             else:
                 empty = "还没有保存的"+KINDS[self.kind]+"预设。\n在属性面板保存单个组件，或从本地导入。"
             self.empty.setText(empty)

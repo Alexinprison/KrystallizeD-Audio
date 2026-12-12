@@ -16,7 +16,7 @@ from .effects import THEMES
 from .composition import ALIGNS, BLENDS, DRIVERS, FACES, KINDS, RANGES, STYLES, TARGETS, Element
 from .studio_controls import Readout, scroll
 from .studio_widgets import (
-    ACCENT, BG, INK, MONO, MUTED, TEXT, Choice, Segments, Trackbar, button,
+    ACCENT, BG, INK, MONO, MUTED, TEXT, Choice, KeyTimeline, Segments, Trackbar, button,
     draw_symbol, font, label, layout, row, rule,
 )
 
@@ -464,57 +464,6 @@ def _colors(host, box):
     return fields
 
 
-class _Frames(QWidget):
-    """Compact per-layer timeline. Click a diamond to land on its exact pose."""
-    def __init__(self, host):
-        super().__init__()
-        self.host = host
-        self.setFixedHeight(32)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("拖动定位，点击菱形跳转到该关键帧")
-
-    def marks(self):
-        item = self.host.element()
-        if not item:
-            return []
-        return [(9+k.at*(self.width()-18), k.at*self.host.duration) for k in item.keys]
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#1a2231"))
-        p.drawRoundedRect(QRectF(self.rect()), 5, 5)
-        x = 9+self.host.position/max(.001, self.host.duration)*(self.width()-18)
-        p.fillRect(QRectF(9, 15, self.width()-18, 2), QColor("#3d4e63"))
-        p.fillRect(QRectF(9, 15, x-9, 2), QColor("#499887"))
-        p.setPen(QPen(QColor(ACCENT), 1.4))
-        p.drawLine(QPointF(x, 4), QPointF(x, 28))
-        for pos, time in self.marks():
-            on_key = abs(time-self.host.position) <= .5/60
-            p.setPen(QPen(QColor(BG), 1))
-            p.setBrush(QColor(ACCENT if on_key else "#c7d6eb"))
-            p.drawPolygon(QPolygonF([QPointF(pos-6, 16), QPointF(pos, 10),
-                                     QPointF(pos+6, 16), QPointF(pos, 22)]))
-        p.end()
-
-    def _seek(self, event):
-        x = event.position().x()
-        point = min(self.marks(), key=lambda m: abs(m[0]-x), default=None)
-        if point and abs(point[0]-x) < 7:
-            self.host.jump(point[1])
-        else:
-            at = max(0., min(1., (x-9)/max(1, self.width()-18)))
-            self.host.jump(at*self.host.duration)
-
-    def mousePressEvent(self, event):
-        self._seek(event)
-
-    def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.MouseButton.LeftButton:
-            self._seek(event)
-
-
 class _Levels(QWidget):
     """Small live meter showing actual song levels at the current playhead."""
     def __init__(self, host):
@@ -691,6 +640,8 @@ class LayerInspector(QFrame):
         page.addWidget(self.info)
         self.file = button("选择图片", self.host.choose_image, "import", kind="quiet", size=15)
         page.addWidget(self.file)
+        self.reframe = button("重新裁剪", lambda: self.host.choose_image(reframe=True), kind="quiet")
+        page.addWidget(self.reframe)
         self.file_name = label("", MUTED, 11)
         self.file_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         page.addWidget(self.file_name)
@@ -711,6 +662,10 @@ class LayerInspector(QFrame):
             self._slider(page, key, "")
         page.addStretch()
 
+    def key_positions(self):
+        item = self.host.element()
+        return [entry.at for entry in item.keys] if item else []
+
     def _transform(self):
         page = self._page()
         page.addWidget(label("位置与尺寸", INK, 13, 600))
@@ -724,7 +679,7 @@ class LayerInspector(QFrame):
         self.at = label("", ACCENT, 11, family=MONO)
         head.addStretch()
         head.addWidget(self.at)
-        self.frames = _Frames(self.host)
+        self.frames = KeyTimeline(self.host, self.key_positions)
         page.addWidget(self.frames)
         strip = row(gap=4)
         page.addLayout(strip)
@@ -832,7 +787,9 @@ class LayerInspector(QFrame):
                 self.controls[key].setVisible(bool(caption))
                 self.controls[key].caption.setText(caption)
             self.pages.widget(0).verticalScrollBar().setValue(0)
-        self.file_name.setVisible(bool(item.image) and kind in ("image","background"))
+        self.file.setText(" 导入图片或视频" if kind == "background" else " 选择图片")
+        self.reframe.setVisible(kind == "background" and item.style in ("image", "video") and bool(item.image))
+        self.file_name.setVisible(bool(item.image) and (kind == "image" or self.reframe.isVisibleTo(self.material)))
         self.file_name.setText(self.file_name.fontMetrics().elidedText(
             Path(item.image).name, Qt.TextElideMode.ElideMiddle, 210))
         self.file_name.setToolTip(item.image)
@@ -844,8 +801,18 @@ class LayerInspector(QFrame):
         self.controls["amount"].setVisible(item.driver != "none")
         if item.driver == "none":
             hint = "选择信号来源，让图层随音乐变化。例如用低频控制缩放，或让高频点亮辉光。"
+        elif item.driver == "downbeat":
+            hint = "只响应小节第一拍。手动 BPM 可设置每小节拍数。"
+        elif item.driver == "onset":
+            hint = "响应起音瞬间，包括节拍之间的加花。"
+        elif item.driver == "kick":
+            hint = "遵循「节拍判定」。可在镜头推进曲线中选择下拍、起音或每拍。"
+        elif item.driver == "level":
+            hint = "使用镜头电平曲线和平滑度，启用鼓组时跟随鼓轨，否则跟随原曲。"
         elif item.driver == "drums" and not getattr(self.host, "drum_path", None):
             hint = "点击下方「鼓轨」导入已有鼓轨，或从原曲中分离鼓组。"
+        elif item.driver == "drums" and item.target == "scale":
+            hint = "独立使用鼓轨电平。可在「镜头推进曲线」中试听鼓轨、调节曲线和平滑度。"
         else:
             hint = "正值随信号增强，负值反向变化。"
         self.audio_hint.setText(hint)

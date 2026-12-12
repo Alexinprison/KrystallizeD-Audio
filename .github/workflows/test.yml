@@ -94,5 +94,10 @@ jobs:
 
           [源码运行说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md) · [单独下载节拍模型](https://github.com/$GITHUB_REPOSITORY/releases/tag/models-v1)
           EOF
+          changes="../docs/releases/$VERSION.md"
+          if [ -f "$changes" ]; then
+            echo >> notes.md
+            cat "$changes" >> notes.md
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "KrystallizeD Audio $VERSION" --notes-file notes.md "$ARCHIVE" "$ARCHIVE.sha256"

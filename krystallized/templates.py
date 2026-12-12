@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QStandardPaths
 from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
 
 from .catalog import first_mix, separate
+from .landscapes import LANDSCAPES, landscape
 from .layout import Layout, THEMES, load_layout, save_layout, theme_preset
 
 TEMPLATES = "KrystallizeD 模板 (*.json)"
@@ -30,6 +31,8 @@ def editable(scene):
 
 
 def builtin(key):
+    if key in LANDSCAPES:
+        return Template(LANDSCAPES[key], landscape(key))
     if key == "mix":
         layout = theme_preset()
         layout.composition = first_mix()
@@ -71,7 +74,7 @@ class TemplateCommands:
         menu.addAction("新建空白模板", lambda: self.begin_template(blank=True))
         menu.addSeparator()
         menu.addAction("内置模板").setEnabled(False)
-        for key, name in [("mix", MIX), *THEMES.items()]:
+        for key, name in [("mix", MIX), *LANDSCAPES.items(), *THEMES.items()]:
             menu.addAction(name, lambda checked=False, k=key: self.set_theme(k))
         personal = sorted(self.templates_folder.glob("*.json"), key=lambda f: f.name.casefold())
         if personal:
@@ -183,10 +186,6 @@ class TemplateCommands:
         if not self.element():
             meter = next((e for e in layers if e.kind == "spectrum"), None)
             self.selected = meter.uid if meter else (layers[-1].uid if layers else "")
-        native = any(item.native for item in layers)
-        self.inspector_tabs.setVisible(native)
-        if not native:
-            self.show_scene(False)
         self.template_title.setTextFormat(Qt.TextFormat.PlainText)
         self.template_title.setText(self.template.name)
         self.template_title.setToolTip(self.template.name)

@@ -9,6 +9,7 @@ from PIL import Image
 
 from .artwork import theme_art
 from .compositor import modulate
+from .tempo_display import reading
 from .stage_type import overture, titles
 from .typography import draw_type
 
@@ -37,7 +38,7 @@ class NativeStack:
             if not item.visible:
                 continue
             pose = item.pose(t / renderer.audio.duration)
-            layer = modulate(pose, renderer.audio, index, t, pulse)
+            layer = modulate(pose, renderer.audio, index, t, pulse, self.fx)
             if layer.opacity <= 0:
                 continue
             # Theme instruments already encode their optical response. Extra
@@ -85,7 +86,7 @@ class NativeStack:
         r = self.r
         if self.stage:
             aa = r.audio
-            bpm = aa.tempo_map.tempo_at(self.t) if aa.tempo_map else aa.bpm
+            bpm = reading(aa, self.t)
             titles(img, boxes, r.track, self.cue, r.duration, self.fx,
                    self.primary, self.accent, self.ring, bpm)
         else:

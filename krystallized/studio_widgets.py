@@ -172,6 +172,10 @@ def draw_symbol(p, name, x, y, size, color):
                 line(19, 5, 19, 19)
                 p.translate(-1, 0)
             p.drawPolygon(QPolygonF([QPointF(6, 4), QPointF(19, 12), QPointF(6, 20)]))
+    elif name in ("key", "keyed"):
+        if name == "keyed":
+            p.setBrush(QColor(color))
+        p.drawPolygon(QPolygonF([QPointF(2, 12), QPointF(12, 2), QPointF(22, 12), QPointF(12, 22)]))
     elif name == "template":
         for a in (3, 14):
             for b in (3, 14):
@@ -394,6 +398,57 @@ class Segments(QWidget):
     def select(self, value):
         if value in self.buttons:
             self.buttons[value].setChecked(True)
+
+
+class KeyTimeline(QWidget):
+    """Click a marker to jump to the precise key time for a layer or a scene parameter."""
+    def __init__(self, host, positions):
+        super().__init__()
+        self.host = host
+        self.positions = positions
+        self.setFixedHeight(32)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("拖动定位，点击菱形跳转到该关键帧")
+
+    def marks(self):
+        return [(9+at*(self.width()-18), at*self.host.duration) for at in self.positions()]
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#1a2231"))
+        p.drawRoundedRect(QRectF(self.rect()), 5, 5)
+        x = 9+self.host.position/max(.001, self.host.duration)*(self.width()-18)
+        p.fillRect(QRectF(9, 15, self.width()-18, 2), QColor("#3d4e63"))
+        p.fillRect(QRectF(9, 15, x-9, 2), QColor("#499887"))
+        p.setPen(QPen(QColor(ACCENT), 1.4))
+        p.drawLine(QPointF(x, 4), QPointF(x, 28))
+        for pos, time in self.marks():
+            on_key = abs(time-self.host.position) <= .5/60
+            p.setPen(QPen(QColor(BG), 1))
+            p.setBrush(QColor(ACCENT if on_key else "#c7d6eb"))
+            p.drawPolygon(QPolygonF([QPointF(pos-6, 16), QPointF(pos, 10),
+                                     QPointF(pos+6, 16), QPointF(pos, 22)]))
+        p.end()
+
+    def _seek(self, event):
+        x = event.position().x()
+        point = min(self.marks(), key=lambda m: abs(m[0]-x), default=None)
+        if point and abs(point[0]-x) < 7:
+            self.host.jump(point[1])
+        else:
+            at = max(0., min(1., (x-9)/max(1, self.width()-18)))
+            self.host.jump(at*self.host.duration)
+
+    def mousePressEvent(self, event):
+        self.host.pause()
+        self._seek(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self._seek(event)
 
 
 class Timeline(QWidget):

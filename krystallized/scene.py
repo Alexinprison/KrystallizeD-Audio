@@ -15,7 +15,8 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .artwork import landscape
-from .camera_curve import MAX_ZOOM, drum_amplitude, trigger_amplitude
+from .background import VideoFrames, frame_media, framing
+from .camera_curve import MAX_ZOOM, camera_amplitude
 
 # The encoder also needs CPU time. Tiny OpenCV filters do poorly with a worker
 # per logical processor, particularly on Windows machines with many cores.
@@ -51,10 +52,11 @@ def _camera(size, fx, seconds, bass, pulse, audio=None):
     w, h = size
     opening = _smooth(seconds / .12)
     shake = min(1., .28 * bass + .72 * pulse) * fx.amount("shake") * opening
-    level = (trigger_amplitude(fx, seconds) if fx.camera_mode == "trigger"
-             else drum_amplitude(audio, fx, seconds))
+    level = camera_amplitude(audio, fx, seconds)
     if level is None:
-        level = min(1., .42 * bass + .58 * pulse) * opening
+        # Standalone Scene callers can supply only an envelope. Metadata-only
+        # audio views should wait for measured levels before starting zoom.
+        level = min(1., .42 * bass + .58 * pulse) * opening if audio is None else 0.
     # Measured drum hits can start on the very first PCM sample.
     zoom = level * fx.amount("push")
     x, y = _noise(seconds / fx.shake_period)
@@ -92,9 +94,10 @@ def _bloom(rgb, size, amount):
     cv2.add(rgb, cv2.resize(soft, size), dst=rgb)
 
 
-def _texture(source, bounds, size):
+def _texture(source, bounds, size, crop):
     """Crop the source to the viewport, then respect background pan and zoom."""
-    crop = ImageOps.fit(source, _FIELD, method=Image.Resampling.BILINEAR)
+    crop = (frame_media(source, _FIELD, **crop) if crop else
+            ImageOps.fit(source, _FIELD, method=Image.Resampling.BILINEAR))
     l, t, r, b = bounds
     sx, sy = _FIELD[0] / size[0], _FIELD[1] / size[1]
     mat = np.array([[(r-l) / size[0], 0, sx * l], [0, (b-t) / size[1], sy * t]], np.float32)
@@ -122,8 +125,9 @@ class Scene:
         self._edge = ((self._x / size[0] - .5)**2 + (self._y / size[1] - .5)**2) * 2
         self._plate_key = self._path = self._source = self._grain = None
         self._image = None
+        self.video = VideoFrames(_FIELD)
 
-    def _plate(self, box, palette, track, fx):
+    def _plate(self, box, palette, track, fx, seconds):
         source = None
         if box and fx.background == "cover":
             source = track.cover or landscape()
@@ -132,8 +136,11 @@ class Scene:
                 self._image = _load_image(fx.image)
                 self._path = fx.image
             source = self._image
+        elif box and fx.background == "video":
+            source = self.video.frame(fx.image, seconds)
+        crop = framing(fx) if fx.background in ("image", "video") else {}
         shade = fx.amount("vignette") if box else 0.
-        key = (box, palette, shade)
+        key = (box, palette, shade, tuple(crop.values()))
         if self._plate_key == key and source is self._source:
             return
 
@@ -147,7 +154,7 @@ class Scene:
             field += light[..., None] * (np.asarray(palette[1], dtype=np.float32) - base)
             if source is not None:
                 # Muted enough to keep white text readable on nearly white art.
-                field = field * .63 + .30 * _texture(source, box, self.size)
+                field = field * .63 + .30 * _texture(source, box, self.size, crop)
         self._vignette = 1 - .8 * shade * self._edge
         self._static = field * self._vignette[..., None]
         self._plate_key, self._source = key, source
@@ -173,7 +180,7 @@ class Scene:
 
     def background(self, boxes, palette, track, fx, seconds, drift, bass, pulse, energy, chroma,
                    array=False):
-        self._plate(boxes.get("background"), palette, track, fx)
+        self._plate(boxes.get("background"), palette, track, fx, seconds)
         arr = self._static
         if "glow" in boxes and fx.amount("lights"):
             arr = arr + self._lights(boxes["glow"], palette[2:], fx, seconds, drift, bass, pulse)
@@ -243,7 +250,7 @@ class Scene:
 
     def camera_push(self, img, fx, seconds):
         """Add just the selected camera to a composition with its own light passes."""
-        if not fx.push or (fx.camera_mode == "audio" and getattr(self.audio, "drum_db", None) is None):
+        if not fx.push:
             return img
         camera = replace(fx, shake=0., hue=0., flash=0., bloom=0., grain=0.)
         return self.finish(img, camera, seconds, 0., 0.)

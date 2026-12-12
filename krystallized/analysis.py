@@ -8,12 +8,13 @@ import subprocess
 import threading
 import wave
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import BinaryIO, Callable
 
 import numpy as np
 
-from .rhythm import Network, align_beats, align_onsets
+from .rhythm import Network, accents, align_beats, align_onsets, bar_starts, pulse_curve
 
 
 @dataclass
@@ -42,6 +43,16 @@ class Analysis:
     rms_db: np.ndarray | None = None
     drum_db: np.ndarray | None = None
     drum_delay: float = 0.
+    downbeat_times: np.ndarray | None = None
+    onset_times: np.ndarray | None = None
+    # Independent drum layers can listen to the stem even while the rest of
+    # the scene uses the mix. This aliases drum_db when following drums.
+    stem_db: np.ndarray | None = None
+
+    @cached_property
+    def tempo_sections(self):
+        from .tempo_display import detected_sections
+        return detected_sections(self.beat_times, self.bpm)
 
 
 _RATE = 24000
@@ -63,7 +74,7 @@ def _scaled(values: np.ndarray, reference: np.ndarray) -> np.ndarray:
     return np.clip(values / scale, 0, 1)
 
 
-def _rhythm(flux: np.ndarray, rms: np.ndarray) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
+def _rhythm(flux: np.ndarray, rms: np.ndarray, low=None) -> tuple[float, np.ndarray, np.ndarray]:
     """Peak-pick spectral flux, estimate tempo, then trace a flexible beat grid."""
     n = len(flux)
     local = np.convolve(np.pad(flux, 10), np.full(21, 1 / 21, np.float32), "valid")
@@ -78,10 +89,24 @@ def _rhythm(flux: np.ndarray, rms: np.ndarray) -> tuple[float, np.ndarray, np.nd
         candidates = np.minimum(peaks[:, None] + np.arange(3), n - 1)
         attacks = rise[candidates]
         times = candidates[np.arange(len(peaks)), attacks.argmax(axis=1)]
-        valid = (peaks < n - 3) | (peaks == 0) | (attacks.max(axis=1) > 0.01 * rms.max())
+        valid = (peaks < n - 3) | (peaks == 0) | (attacks.max(axis=1) > 0.10 * rms.max())
         peaks = peaks[valid]
         if peaks.size:
             np.maximum.at(onset, times[valid], _scaled(novelty[peaks], novelty[peaks]))
+    if low is not None and n > 4:
+        # Sustained bleed can mask quiet kicks in the full-band flux. Detect
+        # a sharp low-band rise relative to its own pre-attack floor instead.
+        change = low - np.pad(low[:-2], (2, 0))
+        rising = ((change > np.maximum(.28*rms, .46*low)) & (change > 1e-5)
+                  & (change > np.r_[0., change[:-1]]) & (change >= np.r_[change[1:], 0.]))
+        ix = np.flatnonzero(rising)
+        if ix.size:
+            peaks = np.clip(ix[:, None] + np.arange(-2, 3), 0, n-1)
+            # Merge near-coincident broadband attacks to avoid double hits.
+            existing = onset[peaks]
+            slot = np.where(existing.max(axis=1) > .06, peaks[np.arange(len(ix)),
+                            existing.argmax(axis=1)], ix)
+            np.maximum.at(onset, slot, _scaled(change[ix], change[ix]))
     beat = np.zeros(n, dtype=bool)
     bpm = 0.0
     if np.count_nonzero(onset > 0.1) >= 4:
@@ -111,10 +136,7 @@ def _rhythm(flux: np.ndarray, rms: np.ndarray) -> tuple[float, np.ndarray, np.nd
                 beat[current] = onset[current] > 0.1
                 current = previous[current]
 
-    pulse = np.maximum(0.8 * onset, beat.astype(np.float32))
-    for i in range(1, n):
-        pulse[i] = max(pulse[i], pulse[i - 1] * 0.88)
-    return bpm, onset, beat, pulse
+    return bpm, onset, beat
 
 
 def _low_envelope(low: np.ndarray, rms: np.ndarray) -> np.ndarray:
@@ -248,20 +270,34 @@ def _extract(
         return None
     _check_cancel(cancel)
     wave, rms, centroid, chroma, bars, flux, low = (np.concatenate(parts) for parts in zip(*blocks))
-    base = _rhythm(flux,rms)
+    base = _rhythm(flux, rms, low)
     logits=network.finish() if np.count_nonzero(base[1]>.085)>=4 else None
     fine=np.concatenate(fine)
-    bpm,onset,beat,pulse,times,down = align_beats(base,logits,fine,rms)
+    bpm, onset, beat, times, down = align_beats(base, logits, fine, rms)
     onset=align_onsets(onset,fine)
+    # Ignore low-confidence residuals. Within a 50 ms attack, keep only the
+    # strongest peak rather than reporting the same onset on adjacent hops.
+    peaks = np.flatnonzero(onset >= .10)
+    selected = []
+    for i in peaks:
+        if selected and i - selected[-1] <= 2:
+            if onset[i] > onset[selected[-1]]:
+                selected[-1] = i
+        else:
+            selected.append(i)
+    gated = np.zeros_like(onset)
+    gated[selected] = onset[selected]
+    onset = gated
+    down_times, down = bar_starts(times, down, onset, low, 60)
     _check_cancel(cancel)
     bass = _low_envelope(low, rms)
-    strength = np.maximum(.56 * onset, beat * (.70 + .24 * onset + .06 * down))
-    strength = np.asarray(strength,np.float32)
+    strength = accents(beat, down, onset)
     return Analysis(
         duration=samples / _RATE, bpm=bpm, wave=wave, spectrum=_scaled(bars, bars.max(axis=1)),
         rms=_scaled(rms, rms), rms_db=20*np.log10(np.maximum(rms, 1e-6)),
-        onset=onset, beat=beat, pulse=pulse, centroid=centroid,
+        onset=onset, beat=beat, pulse=pulse_curve(strength, 60), centroid=centroid,
         chroma=chroma, bass=bass, beat_strength=strength, beat_times=times,downbeat=down,
+        downbeat_times=down_times, onset_times=np.flatnonzero(onset)/60,
     )
 
 

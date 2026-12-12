@@ -11,8 +11,8 @@ import math
 
 import cv2
 import numpy as np
-from PIL import Image, ImageOps
 
+from .background import frame_media, framing
 from .composition import Element
 
 
@@ -143,6 +143,83 @@ def _sky(style, size, time, colors, power, softness, glow, hit):
         a = .018 + gas*(1.1-x*.85) + .13*glow*belt
         b = .058 + gas*(.9+x*.75) + .55*glow*_bell((y+.6*x+.48)*2)*dust
         hot = .52*gas**3
+    elif style == "horizon":
+        # Striped sun above a perspective grid. Fade out subpixel lines at infinity.
+        sx = x * w/h
+        horizon = y - .08
+        r = np.hypot(sx, y + .27)
+        slits = np.clip(10*(np.sin((y+.27)*59) + .22 - 2.5*y), 0, 1)
+        sun = np.clip((.44-r)*128, 0, 1) * slits * (horizon < 0)
+        z = np.maximum(horizon, .026)
+        across = np.abs(np.sin(5*sx/z))
+        along = np.abs(np.sin(4/z + 1.72*time))
+        grid = (_bell(across*15*z) + _bell(along*18*z*z))*np.clip(1.42*z-.09, 0, 1)
+        dusk = _bell(3*horizon)
+        a = .06 + .84*sun + glow*(.72*dusk + .46*_bell(2*r))
+        b = .14 + 1.50*grid + .26*_bell(horizon*1.8)
+        hot = .94*sun*np.clip(-y, 0, 1) + .24*grid + glow*.38*_bell(horizon*81)
+    elif style == "dunes":
+        # Five ridges with increasing parallax and a moving rim of light.
+        sun = np.hypot((x-.47)*w/h, y+.41)
+        haze = _bell((y+.1)*2.1)
+        a = .12 + .92*haze + glow*.54*_bell(sun*2)
+        b = .23 + .62*_bell((y+.93)*1.55) + .34*haze
+        hot = np.clip((.17-sun)*108, 0, 1)*.88 + glow*.31*_bell(sun*3.1)
+        for j in range(5):
+            u = x + time*(.009 + .005*j*j)
+            ridge = (.19*j-.22 + .114*np.sin(3.6*u+2.1*j) + .092*np.cos(7.7*u+3*j)
+                     + .026*np.sin(23*u+j) + .014*np.sin(42*u-j))
+            distance = y-ridge
+            veil = np.clip(117*distance, 0, 1)
+            a = a*(1-veil) + veil*(.061 + (.56-.125*j)*_bell(5*distance))
+            b = b*(1-veil) + veil*(.88-.158*j + .1*np.cos(7*u))
+            hot = hot*(1-veil)+.085*glow*_bell(117*distance)
+    elif style == "contours":
+        altitude = (.27*np.sin(4*x+phase) + .27*np.sin(3*y-1.2*phase)
+                    + .14*np.cos(6*x+4*y+.75*phase) + .15*np.sin(7*y-2*x))
+        rings = _bell(min(4., w/130)*np.sin(38*altitude+.48*phase))
+        index = _bell(min(10., w/50)*np.sin((38*altitude+.48*phase)/5))
+        light = .55 + .45*np.cos(3*x - 2*y - phase)
+        a = .052 + (.17+.95*light)*rings + .37*glow*index
+        b = .09 + (.38 + .62*glow)*(.58-altitude*.61) + (1-light)*rings
+        hot = .27*light*index
+    elif style == "tide":
+        # Interference of warped wave fronts, refracting into narrow caustics.
+        u = 5.8*x*w/h + .56*np.cos(4*y+phase) + .43*np.sin(7*x+2*y)
+        v = 5.8*y + .71*np.sin(4*x-3*y-phase) + .29*np.sin(8*y+2*x)
+        for j in range(3):
+            u, v = (u+.88*np.sin(v+time*.54+j), v+.88*np.cos(u-time*.43-j))
+        slope = np.cos(u+phase) + np.sin(v-phase)
+        sparkle = _bell(3.1*slope)
+        shafts = _bell(1.36*(x+.39*y+.46 + .12*np.sin(3*u+phase)))
+        depth = np.clip(.74-.52*y, .16, 1.)
+        a = depth*(.12 + .39*shafts + .64*sparkle + .18*np.cos(u)**2)
+        b = .32 + depth*(.68 + .28*np.sin(v+phase))
+        hot = glow*depth*(.28*sparkle + .46*_bell(14*slope)*shafts)
+    elif style == "prism":
+        # A bank of glass louvers cuts three moving ribbons into refracted facets.
+        u = x*w/h+.42*y
+        v = y-.42*x
+        shard = 9*u+phase*.52
+        facet = shard-np.floor(shard)
+        light = _bell(2.35*(v+.27*np.sin(3*u-phase)+.28*facet-.23))
+        glow_line = _bell(14*(v-.42*facet+.37*np.sin(2*u+phase)))
+        edge = _bell(24*(facet-.94))
+        a = .08+(.22+facet**3)*light+.21*glow_line
+        b = .18+.78*(1-facet)**2+.19*np.sin(5*v-phase)+.75*glow_line
+        hot = glow*edge*(.18+light) + .21*glow_line*light
+    elif style == "eclipse":
+        u, v = x*w/h-.42*np.sin(.42*phase), y+.12*np.cos(.6*phase)
+        distance = np.hypot(u,v) - .46 - .012*hit
+        azimuth = np.arctan2(v,u)
+        rays = _scatter(azimuth*(4096/math.tau)+21*time+18*np.sin(13*distance+phase))
+        outside = np.clip(120*distance, 0, 1)
+        flare = .5+.5*np.cos(azimuth*3-phase)
+        rim = _bell(67*distance)
+        corona = _bell(4.6*distance)*outside*(.41+1.42*rays)
+        a = .018+1.22*rim + corona*(.5+.74*flare)
+        b = .11+glow*.69*_bell(1.9*distance)*outside + corona*(.96-.42*flare)
+        hot = .76*rim + glow*.81*_bell(18*distance)*flare**6
     else:  # Radiating chromatic background
         d = angle*(4096/math.tau) + 25*time + 32*np.sin(radius*3-phase)
         shafts = _scatter(d)
@@ -324,21 +401,19 @@ class FieldArt:
     def __init__(self):
         self._plates = {}
 
-    def _photo(self, style, artwork, size, time, colors, power, softness, glow, hit):
+    def _photo(self, layer, artwork, size, time, colors, power, softness, glow, hit):
+        style = layer.style
         w,h = _working_size(size, 672 if softness > .17 else 2048)
         if artwork is None:
             from .artwork import theme_art
             artwork = theme_art("prism")
-        key = id(artwork),w,h,softness
+        crop = framing(layer) if style != "album" else {}
+        key = id(artwork),w,h,softness,tuple(crop.values())
         if key not in self._plates:
             # Keep a reference with the image so recycled Python ids cannot
             # accidentally select a previously imported photograph.
-            img = ImageOps.fit(artwork, (w,h), Image.Resampling.LANCZOS)
-            if img.mode == "RGBA":
-                base = Image.new("RGB", (w,h))
-                base.paste(img, mask=img.getchannel("A"))
-                img = base
-            pixels = np.asarray(img.convert("RGB"))
+            img = frame_media(artwork, (w,h), **crop)
+            pixels = np.asarray(img)
             if softness:
                 pixels = cv2.GaussianBlur(pixels,(0,0),max(.2, softness**1.5*min(w,h)*.067))
             if len(self._plates)>=3:
@@ -372,8 +447,8 @@ class FieldArt:
             if style == "solid":
                 frame = np.empty((size[1],size[0],3), np.uint8)
                 return cv2.rectangle(frame, (0,0), size, tuple(map(float,colors[0]*width)), -1)
-            if style in ("album","image"):
-                return self._photo(style,artwork,size,time,colors,width,softness,glow,hit)
+            if style in ("album","image","video"):
+                return self._photo(layer,artwork,size,time,colors,width,softness,glow,hit)
             return _sky(style,size,time,colors,width,softness,glow,hit)
         if layer.kind == "particles":
             return _particles(style,size,time,colors,width,softness,glow,hit,layer.count)

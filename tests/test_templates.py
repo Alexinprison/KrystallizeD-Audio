@@ -141,8 +141,9 @@ class TemplateTests(unittest.TestCase):
         source=self.root/"旧背景.png"
         Image.new("RGB",(64,64),"pink").save(source)
         with patch.object(QFileDialog,"getOpenFileName",return_value=(str(source),"")):
+            QTimer.singleShot(30, lambda: QApplication.activeModalWidget().accept())
             s.change_background()
-        self.assertEqual(s.scene.composition[0].image,str(source))
+        self.assertEqual(s.scene.composition[0].image,str(source.resolve()))
         s.set_value("background","gradient")
         source.unlink()
         path=self.root/"new.json"

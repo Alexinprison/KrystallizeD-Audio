@@ -10,6 +10,8 @@ from uuid import uuid4
 
 from PIL import Image
 
+from .background import VIDEO_EXTENSIONS, validate_framing, video_duration
+
 KINDS = {"spectrum":"频谱","wave":"波形","lens":"液态光环","cover":"曲目封面",
          "text":"文字","image":"图片与标志","progress":"播放进度","shape":"几何图形",
          "particles":"粒子","light":"光效","background":"背景"}
@@ -24,12 +26,14 @@ STYLES = {
     "shape":dict(rect="矩形",disc="圆形",frame="线框",ring="圆环",polygon="多边形",ticks="刻度环",lines="平行线",star="星芒"),
     "particles":dict(stars="星尘",warp="穿梭",snow="飘雪",embers="火花",bokeh="散景",rain="流星雨"),
     "light":dict(halo="柔光",streak="镜头光斑",rays="射线",beam="聚光灯",curtain="光幕",sweep="扫光"),
-    "background":dict(aurora="极光",silk="流体",cosmos="星云",rays="放射",album="专辑虚化",image="自选图片",gradient="渐变",solid="纯色"),
+    "background":dict(aurora="极光",silk="流体",cosmos="星云",rays="放射",album="专辑虚化",image="自选图片",video="自选视频",gradient="渐变",solid="纯色",
+                      horizon="地平线",contours="等高线",dunes="山峦",tide="水纹",prism="折光",eclipse="日冕"),
 }
 BLENDS = dict(normal="正常",screen="滤色",add="线性减淡",multiply="正片叠底",lighten="变亮",difference="差值")
 FACES = dict(modern="现代",classic="衬线",prism="未来",voltage="机械",cinema="电影",script="手写",mono="等宽")
 ALIGNS = dict(left="左对齐",center="居中",right="右对齐")
-DRIVERS = dict(none="无",drums="独立鼓组",kick="重拍",bass="低频",mid="中频",high="高频",energy="整体响度",onset="起音",clock="匀速循环")
+DRIVERS = dict(none="无", drums="独立鼓组", kick="重拍", downbeat="下拍", onset="起音",
+               level="响度曲线", bass="低频", mid="中频", high="高频", energy="整体响度", clock="匀速循环")
 TARGETS = dict(scale="缩放",opacity="不透明度",angle="旋转",x="水平位置",y="垂直位置",glow="辉光",gain="增益",width="宽度",height="高度")
 POSE = ("x","y","scale","angle","opacity","width","height")
 RANGES = {"x":(0,1),"y":(0,1),"width":(.01,2),"height":(.01,2),"angle":(-360,360),
@@ -83,6 +87,10 @@ class Element:
     color2: str = "#9873FF"
     text: str = "YOUR SOUND"
     image: str = ""
+    media_fit: str = "fill"
+    media_x: float = .5
+    media_y: float = .5
+    media_zoom: float = 1.
     font: str = "modern"
     align: str = "center"
     count: int = 64
@@ -162,6 +170,7 @@ def read_element(data, folder=None):
         raise ValueError("图层格式错误。")
     try:
         item = Element(**data)
+        validate_framing(item)
         for attr, choices in (("kind",KINDS),("style",STYLES[item.kind]),("blend",BLENDS),
                               ("font",FACES),("align",ALIGNS),("target",TARGETS),("driver",DRIVERS)):
             if getattr(item,attr) not in choices:
@@ -199,10 +208,14 @@ def read_element(data, folder=None):
             path = Path(folder)/path
         if folder:
             try:
-                with Image.open(path) as pic:
-                    pic.verify()
+                if item.kind == "background" and (item.style == "video" or (
+                        item.style != "image" and path.suffix.lower() in VIDEO_EXTENSIONS)):
+                    video_duration(path)
+                else:
+                    with Image.open(path) as pic:
+                        pic.verify()
             except (OSError,ValueError,Image.DecompressionBombError) as exc:
-                raise ValueError(f"找不到图层「{item.name}」使用的图片或格式无效。请检查 {path}") from exc
+                raise ValueError(f"找不到图层「{item.name}」使用的素材或格式无效。请检查 {path}") from exc
             item.image=str(path.resolve())
     return item
 

@@ -6,6 +6,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .effects import ALIGNS, BACKGROUNDS, EDGE_STYLES, FONTS, LEVELS, RANGES, Effects
+from .background import MEDIA, VIDEO_EXTENSIONS, video_duration
 from .project import load_cover
 
 
@@ -127,10 +128,11 @@ class Inspector(ttk.Frame):
 
         row = self._header(image, "背景来源")
         self._choice(row, "background", BACKGROUNDS, 10)
-        self.import_button = ttk.Button(row, text="导入图片", style="Layer.TButton", command=self._pick_image)
+        self.import_button = ttk.Button(row, text="图片或视频", style="Layer.TButton", command=self._pick_image)
         self.import_button.pack(side="right", padx=(6, 0))
         self.filename = ttk.Label(image, style="Hint.TLabel")
         self.filename.pack(anchor="w", pady=(4, 0))
+        self._group(image, "全局调色", ("brightness", "contrast", "saturation"), ())
         self._group(image, "环境光", ("lights", "drift", "vignette", "grid", "particles"), ("drift_period",))
         self._group(image, "调色与质感", ("bloom", "hue", "flash", "grain"), ("grain_period",))
 
@@ -197,7 +199,8 @@ class Inspector(ttk.Frame):
         if key == "align":
             layout.set_align(value)
             self.studio._positions()
-        elif key == "background" and value == "image" and not layout.fx.image:
+        elif key == "background" and value in MEDIA and (
+                not layout.fx.image or (Path(layout.fx.image).suffix.lower() in VIDEO_EXTENSIONS) != (value == "video")):
             self._pick_image()
             return
         else:
@@ -207,17 +210,21 @@ class Inspector(ttk.Frame):
         self.studio.redraw()
 
     def _pick_image(self):
-        path = filedialog.askopenfilename(title="导入背景图片",
-                                           filetypes=[("图片", "*.png *.jpg *.jpeg *.webp *.bmp")])
+        files = "*.png *.jpg *.jpeg *.webp *.bmp " + " ".join("*"+ext for ext in VIDEO_EXTENSIONS)
+        path = filedialog.askopenfilename(title="导入背景素材", filetypes=[("图片或视频", files)])
         if path:
             try:
                 image = Path(path).resolve()
-                load_cover(image)
+                video = image.suffix.lower() in VIDEO_EXTENSIONS
+                if video:
+                    video_duration(image)
+                else:
+                    load_cover(image)
             except (OSError, ValueError):
-                messagebox.showerror("背景图片错误", f"无法读取背景，请检查图片和路径。\n{path}")
+                messagebox.showerror("背景素材错误", f"无法读取背景，请检查素材和路径。\n{path}")
             else:
                 fx = self.studio.layout.fx
-                fx.image, fx.background = str(image), "image"
+                fx.image, fx.background = str(image), "video" if video else "image"
                 self.studio.view = None
                 self.studio.redraw()
         self._show_image()
@@ -226,7 +233,7 @@ class Inspector(ttk.Frame):
         fx = self.studio.layout.fx
         widget, values = self.choices["background"]
         widget.current(values.index(fx.background))
-        if fx.background == "image":
+        if fx.background in MEDIA:
             name = Path(fx.image).name
             name = name if len(name) <= 17 else name[:9] + "…" + name[-7:]
         elif fx.background == "cover":

@@ -17,6 +17,7 @@ from .media import AUDIO_EXTENSIONS,find_ffmpeg
 from .preflight import Preflight,open_lazy
 from .project import Project
 from .rhythm import BeatSettings,settings_from,timed_analysis
+from .scene_keys import record, sample_scene
 from .tempo_dialog import TempoDialog
 
 
@@ -75,10 +76,7 @@ class SoundCommands:
     def tempo_label(self):
         if not hasattr(self,"bpm"):
             return
-        bpm=self.beats.tempo_at(self.position,self.song.analysis.bpm)
-        value=f"{bpm:g} BPM" if bpm else "设置 BPM"
-        if self.bpm.text()!=value:
-            self.bpm.setText(value)
+        self.bpm.show_tempo(self.song.analysis, self.position)
         title="鼓轨" if self.drum_path is None else "试听鼓轨" if self.monitor_drums else "鼓轨 ✓" if self.beats.drums else "鼓轨"
         self.drums_button.setText(title+"  ▾")
 
@@ -279,12 +277,24 @@ class SoundCommands:
             return
         from .camera_dialog import CameraDialog
         self.pause()
-        dialog = CameraDialog(self, self.scene.fx, self.song.analysis, self.position)
+        current = sample_scene(self.scene, self.position/self.duration).fx
+        dialog = CameraDialog(self, current, self.song.analysis, self.position)
+        initial_push = dialog.values["push"]
+        keyed = "push" in current.scene_keys
+        if keyed:
+            dialog.amount.setToolTip("修改后会更新主时间轴当前位置的「镜头推近」关键帧。")
         if dialog.exec():
-            fx = replace(self.scene.fx, **dialog.values)
-            if fx != self.scene.fx:
+            changes = dialog.values
+            # A dialog can round the interpolated value. Opening it to adjust a
+            # different setting must not add a key or quantise an existing one.
+            push = changes.pop("push") if keyed else None
+            edit_push = keyed and push != initial_push
+            fx = replace(self.scene.fx, **changes)
+            if fx != self.scene.fx or edit_push:
                 self.remember()
                 self.scene.fx = fx
+                if edit_push:
+                    record(self.scene, "push", push, self.position, self.duration)
                 self.sync()
         dialog.deleteLater()
 

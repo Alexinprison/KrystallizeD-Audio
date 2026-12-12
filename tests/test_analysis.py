@@ -56,7 +56,9 @@ class FeatureTests(unittest.TestCase):
         self.assertAlmostEqual(result.bpm, 120)
         np.testing.assert_array_equal(np.flatnonzero(result.beat), np.arange(0, 480, 30))
         self.assertGreater(result.onset[30], 0.5)
-        self.assertEqual(result.pulse[30], 1)
+        self.assertEqual(result.pulse[30], result.beat_strength[30])
+        self.assertLess(result.pulse[30], result.pulse[0])
+        self.assertEqual(result.pulse[0], 1.)
         self.assertLess(result.pulse[31], result.pulse[30])
         self.assertGreater(result.pulse[31], result.pulse[50])
 

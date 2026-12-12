@@ -9,11 +9,13 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from .analysis import Analysis
+from .rhythm import beat_view
 from .artwork import landscape, theme_art
 from .concert import Stage
 from .layout import Layout
 from .media import Track
 from .scene import Scene
+from .scene_keys import sample_scene
 from .typography import clock, draw_type  # clock is also used by the desktop transport
 
 # shadow, highlight, left accent, right accent
@@ -32,17 +34,30 @@ def _gradient(palette):
     return [tuple(color) for color in np.linspace(left, right, 64).astype(int).tolist()]
 
 
-def _impulses(strength, fps, decay):
-    """Smooth attack, then a raised cosine release. Overlapping hits never sum."""
+def _impulse_curve(fps, decay):
     attack = min(.045, .35 * decay)
     age = np.arange(math.ceil(decay * fps)) / fps
     phase = np.where(age < attack, 1-age/attack, (age-attack)/(decay-attack))
-    curve = .5 + .5 * np.cos(phase * math.pi)
+    return .5 + .5 * np.cos(phase * math.pi)
+
+
+def _impulses(strength, fps, decay):
+    """Smooth attack, then a raised cosine release. Overlapping hits never sum."""
+    curve = _impulse_curve(fps, decay)
     envelope = np.zeros_like(strength)
     for offset, level in enumerate(curve[:len(strength)]):
         np.maximum(envelope[offset:], strength[:len(strength)-offset] * float(level),
                    out=envelope[offset:])
     return envelope
+
+
+def _pulse_at(strength, curve, index):
+    """Exactly one sample of _impulses, with implicit zero padding at the end."""
+    stop = min(index+1, len(strength))
+    start = max(0, index+1-len(curve))
+    values = strength[start:stop][::-1]
+    first = index+1-stop
+    return np.max(values * curve[first:first+len(values)], initial=0.)
 
 
 def _history(spectrum, index, fps, fx):
@@ -69,6 +84,19 @@ def _scale_box(box, scale):
     return l-dx, t-dy, r+dx, b+dy
 
 
+def grade(img, fx):
+    """Single RGB matrix pass on the complete picture, including titles."""
+    if fx.brightness == fx.contrast == fx.saturation == 1.:
+        return img
+    # Saturation about Rec. 709 luma, contrast about middle grey, then gain.
+    matrix = np.empty((3, 4), np.float32)
+    luma = np.array([.2126, .7152, .0722])
+    matrix[:, :3] = fx.contrast * (fx.saturation * np.eye(3) + (1-fx.saturation) * luma)
+    matrix[:, 3] = 127.5 * (1-fx.contrast)
+    matrix *= fx.brightness
+    return Image.fromarray(cv2.transform(np.asarray(img), matrix))
+
+
 def _guides(img):
     draw = ImageDraw.Draw(img, "RGBA")
     w, h = img.size
@@ -86,7 +114,8 @@ class Renderer:
 
     def __init__(self, analysis: Analysis, track: Track, layout: Layout,
                  size: tuple[int, int], duration: float | None = None):
-        self.audio = analysis
+        self._original_audio = self.audio = analysis
+        self._beat_source = "hybrid"
         self.track = track
         self.layout = layout
         self.size = size
@@ -94,6 +123,14 @@ class Renderer:
         self.scene = Scene(size, analysis)
         self._cover_key = self._decay = self._stage = self._mix = None
         self._drift = np.cumsum(analysis.bass, dtype=np.float64) / analysis.fps
+
+    def close(self):
+        """Release movie decoders, including when an export is cancelled."""
+        self.scene.video.close()
+        if self._mix is not None:
+            self._mix.video.close()
+        if self._stage is not None:
+            self._stage.background.video.close()
 
     def _cover(self, img, box, seconds, pulse, source=None, stretch=False):
         l, t, r, b = box
@@ -151,20 +188,50 @@ class Renderer:
         cv2.add(roi, rgb, dst=roi)
 
     def _envelope(self, seconds):
-        position = min(len(self._pulse)-1, max(0., seconds * self.audio.fps))
+        aa = self.audio
+        position = min(len(aa.bass)-1, max(0., seconds * aa.fps))
         left = int(position)
-        right = min(left + 1, len(self._pulse)-1)
-        def lerp(values):
-            value = values[left] + (values[right] - values[left]) * (position - left)
+        right = min(left + 1, len(aa.bass)-1)
+        def lerp(a, b):
+            value = a + (b - a) * (position - left)
             return min(1., float(value) * self.layout.response)
-        return lerp(self.audio.bass), lerp(self._pulse)
+        if self._pulse is None:
+            a = _pulse_at(aa.beat_strength, self._curve, left + self._shift)
+            b = _pulse_at(aa.beat_strength, self._curve, right + self._shift)
+        else:
+            a, b = self._pulse[left], self._pulse[right]
+        return lerp(aa.bass[left], aa.bass[right]), lerp(a, b)
 
     def frame(self, seconds: float) -> Image.Image:
+        seconds = max(0., min(self.duration, seconds))
+        # Each render worker owns its renderer, but they share one base layout.
+        # Sampling by song time keeps a partial export in sync with the preview.
+        original = self.layout
+        self.layout = sample_scene(original, seconds / self.audio.duration)
+        try:
+            img = grade(self._draw_frame(seconds), self.layout.fx)
+        finally:
+            self.layout = original
+        if original.fx.safe_area_debug:
+            _guides(img)
+        return img
+
+    def _draw_frame(self, seconds: float) -> Image.Image:
         aa, layout = self.audio, self.layout
         fx = layout.fx
-        seconds = max(0., min(self.duration, seconds))
         index = min(len(aa.rms)-1, int(seconds * aa.fps + 1e-6))
-        if fx.decay != self._decay:
+        if self._beat_source != fx.beat_source:
+            self._beat_source = fx.beat_source
+            aa = self.audio = beat_view(self._original_audio, fx.beat_source)
+            self.close()
+            self._decay = self._stage = self._mix = None
+        if "decay" in fx.scene_keys:
+            # The release time can change every frame. Sample just its local
+            # support (at most 72 bins at 60 Hz), including shutter subframes.
+            self._pulse = self._decay = None
+            self._shift = round(min(.045, fx.decay*.35) * aa.fps)
+            self._curve = _impulse_curve(aa.fps, fx.decay).astype(aa.beat_strength.dtype)
+        elif fx.decay != self._decay:
             # The old envelope peaked about 45 ms after each hit. Centre its
             # crest on the transient; avoid an end-of-file delay at the tail.
             shift = round(min(.045,fx.decay*.35)*aa.fps)
@@ -183,10 +250,8 @@ class Renderer:
                 img=NativeStack(self,_COLORS[layout.palette],seconds,index,bass,pulse).render()
             else:
                 img=self._mix.render(layout.composition,seconds,index,bass,pulse,
-                                     self.track.cover or theme_art(fx.theme))
+                                     self.track.cover or theme_art(fx.theme), fx=fx)
                 img=self.scene.camera_push(img,fx,seconds)
-            if fx.safe_area_debug:
-                _guides(img)
             return img
         drift = float(self._drift[index]) * layout.response
         boxes = {k: layout.bounds(k, self.size) for k, layer in layout.layers.items() if layer.visible}
@@ -194,10 +259,7 @@ class Renderer:
         if fx.theme != "legacy":
             if self._stage is None:
                 self._stage = Stage(aa, self.size)
-            img = self._stage.frame(self, boxes, palette, seconds, index, bass, pulse)
-            if fx.safe_area_debug:
-                _guides(img)
-            return img
+            return self._stage.frame(self, boxes, palette, seconds, index, bass, pulse)
         img = self.scene.background(boxes, palette, self.track, fx, seconds, drift,
                                     bass, pulse, float(aa.rms[index]), aa.chroma[index], array=True)
         self._instruments(img, boxes, palette, seconds, index, bass, pulse)
@@ -205,8 +267,6 @@ class Renderer:
         # Camera, grain and motion blur must never soften or shake the text.
         draw_type(img, boxes, self.track, seconds, self.duration, pulse, fx,
                   palette[2], palette[3], layout.palette)
-        if fx.safe_area_debug:
-            _guides(img)
         return img
 
     def _instruments(self, img, boxes, palette, seconds, index, bass, pulse, stretch=False):

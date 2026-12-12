@@ -11,10 +11,12 @@ from PySide6.QtWidgets import (
 )
 
 from .layout import MODES, PALETTES
-from .effects import RANGES, Effects, ALIGNS, BACKGROUNDS, EDGE_STYLES, FONTS, LEVELS
+from .rhythm import BEAT_SOURCES
+from .effects import COLOR_CONTROLS, SCENE_RANGES, Effects, ALIGNS, BACKGROUNDS, EDGE_STYLES, FONTS, LEVELS
+from .scene_keys import locate, record, sample, sample_scene
 from .studio_widgets import (
-    INK, MONO, MUTED, TEXT, Choice, Segments,
-    Trackbar, button, font, label, layout, row, rule,
+    ACCENT, INK, MONO, MUTED, TEXT, Choice, KeyTimeline, Segments,
+    Trackbar, button, font, icon, label, layout, row, rule,
 )
 
 
@@ -92,17 +94,17 @@ class Readout(QLineEdit):
 
 
 class Control:
-    def __init__(self, studio, box, key):
-        self.host = studio
+    def __init__(self, inspector, box, key):
+        self.inspector = inspector
+        self.host = inspector.host
         self.key = key
-        attrs = {"response": ("节拍响应", 0., 2.)}
-        name, lo, hi = (attrs | RANGES)[key]
+        name, lo, hi = SCENE_RANGES[key]
         self.timing = key in ("intro", "outro", "typewriter", "decay", "hold", "trail_time",
                               "drift_period", "shake_period", "grain_period", "shutter", "opener")
         self.unit = 1000 if hi <= .5 else 10 if hi > 10 else 100
-        strip = row(gap=8)
+        strip = row(gap=5)
         box.addLayout(strip)
-        self.switchable = lo == 0 and key in RANGES
+        self.switchable = lo == 0 and key != "response" and key not in COLOR_CONTROLS
         self.previous = getattr(Effects(), key, 0.) or (.75 if self.timing else .3)
         if self.switchable:
             self.desc = button(name, self.toggle, tip="关闭或恢复此效果", height=23)
@@ -120,22 +122,44 @@ class Control:
         self.slider.setMinimum(round(lo*self.unit))
         self.slider.setToolTip("拖动调节，双击恢复默认值")
         self.text = Readout(lo, hi, self.unit, self.timing)
+        self.text.textEdited.connect(lambda _: self.begin_typing())
         self.text.valueChanged.connect(lambda v: self.slider.setValue(round(v*self.unit/self.text.factor)))
         strip.addWidget(self.desc)
         strip.addWidget(self.slider, 1)
         strip.addWidget(self.text)
+        self.diamond = button("", lambda: inspector.keyframe("toggle", key), "key",
+                              height=23, size=14, color=MUTED)
+        self.diamond.setAccessibleName(name + "关键帧")
+        self.key_state = None
+        strip.addWidget(self.diamond)
+        self.slider.sliderPressed.connect(lambda: inspector.focus_key(key))
         self.slider.valueChanged.connect(self.edit)
         self.slider.reset.connect(self.reset)
 
+    def begin_typing(self):
+        self.inspector.focus_key(self.key)
+        if self.key in self.host.scene.fx.scene_keys:
+            self.host.pause()
+
+    def mark(self, animated, current):
+        if self.key_state == (animated, current):
+            return
+        self.key_state = animated, current
+        self.diamond.setIcon(icon("keyed" if current else "key", ACCENT if animated else MUTED, 14))
+        self.diamond.setToolTip("删除当前关键帧" if current else "在当前位置添加关键帧，之后调节自动记录")
+
     def edit(self, value):
+        self.inspector.focus_key(self.key)
         self.host.set_value(self.key, value/self.unit, coalesce=True)
         self.display(value/self.unit)
 
     def toggle(self):
         value = self.previous if self.desc.isChecked() else 0.
+        self.inspector.focus_key(self.key)
         self.host.set_value(self.key, value)
 
     def reset(self):
+        self.inspector.focus_key(self.key)
         self.host.reset_controls([self.key])
 
     def display(self, value):
@@ -156,6 +180,8 @@ class SceneInspector(QFrame):
         super().__init__()
         self.host = host
         self.controls, self.choices = {}, {}
+        self.native_sections = []
+        self.active_key = "brightness"
         box = layout(self)
         self.tabs = Segments({0: "风格", 1: "画面", 2: "动效", 3: "文字"}, self.select)
         wrap = row(pad=(14, 12, 14, 5))
@@ -164,28 +190,45 @@ class SceneInspector(QFrame):
         self.pages = QStackedWidget()
         box.addWidget(self.pages, 1)
         page = self.page()
+        self.group(page, "全局调色", COLOR_CONTROLS)
+        tip = label("点菱形添加首帧，换个时间调节同一参数即可自动添加关键帧。", MUTED, 11)
+        tip.setWordWrap(True)
+        page.addWidget(tip)
         self.section(page, "整体强度")
         self.choice(page, "intensity", LEVELS, segments=True)
-        self.group(page, "节拍冲击", ["response", "impact", "dispersion", "director", "depth"])
-        self.section(page, "频谱样式")
-        self.choice(page, "mode", MODES, segments=True)
-        self.choice(page, "palette", PALETTES, "色彩方案")
-        self.group(page, "片头", ["opener"])
+        self.choice(page, "beat_source", BEAT_SOURCES, "节拍判定")
+        self.group_controls(page, ["response"])
+        native = self.native_section(page)
+        self.group(native, "节拍冲击", ["impact", "dispersion", "director", "depth"])
+        self.section(native, "频谱样式")
+        self.choice(native, "mode", MODES, segments=True)
+        self.choice(native, "palette", PALETTES, "色彩方案")
+        self.group(native, "片头", ["opener"])
         page.addStretch()
         page = self.page()
-        self.section(page, "背景来源")
-        self.choice(page, "background", BACKGROUNDS)
-        page.addWidget(button("导入背景图片", host.change_background, "background", kind="quiet", height=31))
+        self.backdrop = QWidget()
+        page.addWidget(self.backdrop)
+        source = layout(self.backdrop, gap=7)
+        self.section(source, "背景来源")
+        self.choice(source, "background", BACKGROUNDS)
+        source.addWidget(button("导入图片或视频", host.change_background, "background", kind="quiet", height=31))
+        self.reframe = button("重新裁剪", lambda: host.change_background(reframe=True), kind="quiet", height=31)
+        source.addWidget(self.reframe)
         self.source = label("", MUTED, 12)
-        page.addWidget(self.source)
+        source.addWidget(self.source)
+        self.free_hint = label("请在背景图层的「外观」中导入图片或视频。", MUTED, 12)
+        self.free_hint.setWordWrap(True)
+        page.addWidget(self.free_hint)
         self.group(page, "氛围光", ["lights", "drift", "vignette", "grid", "particles", "drift_period"])
         self.group(page, "质感", ["bloom", "hue", "flash", "grain", "grain_period"])
         page.addStretch()
         page = self.page()
-        self.group(page, "镜头运动", ["shake", "push", "blur", "shake_period", "shutter"])
+        self.group(page, "镜头运动", ["push", "blur", "shutter", "decay"])
         page.addWidget(button("鼓轨 · 镜头推进曲线", host.edit_camera, kind="quiet", height=31))
-        self.group(page, "音乐响应", ["cover_motion", "bass_scale", "peaks", "trails",
-                                     "decay", "hold", "trail_time"])
+        native = self.native_section(page)
+        self.group(native, "镜头抖动", ["shake", "shake_period"])
+        self.group(native, "音乐响应", ["cover_motion", "bass_scale", "peaks", "trails",
+                                       "hold", "trail_time"])
         page.addStretch()
         page = self.page()
         self.section(page, "曲目信息")
@@ -208,7 +251,14 @@ class SceneInspector(QFrame):
         for outro, text in enumerate(("从头播放", "预览片尾")):
             line.addWidget(button(text, lambda flag=outro: host.transition(flag), kind="quiet", height=32), 1)
         page.addStretch()
+        self.build_keys(box)
         self.select(0)
+
+    def native_section(self, page):
+        widget = QWidget()
+        page.addWidget(widget)
+        self.native_sections.append(widget)
+        return layout(widget, gap=7)
 
     def page(self):
         area, box = scroll()
@@ -218,6 +268,7 @@ class SceneInspector(QFrame):
     def select(self, index):
         self.tabs.select(index)
         self.pages.setCurrentIndex(index)
+        self.sync_keys()
         if hasattr(self.host, "canvas"):
             self.host.canvas.update()
 
@@ -239,7 +290,7 @@ class SceneInspector(QFrame):
 
     def group_controls(self, page, keys):
         for key in keys:
-            self.controls[key] = Control(self.host, page, key)
+            self.controls[key] = Control(self, page, key)
 
     def group(self, page, title, keys):
         self.section(page, title, keys)
@@ -256,16 +307,141 @@ class SceneInspector(QFrame):
             page.addWidget(field)
         self.choices[key] = field
 
+    def build_keys(self, box):
+        box.addWidget(rule())
+        controls = layout(pad=(15, 8, 15, 10), gap=6)
+        box.addLayout(controls)
+        head = row(gap=6)
+        controls.addLayout(head)
+        head.addWidget(label("关键帧", INK, 12, 600))
+        self.key_choice = Choice({}, self.focus_key)
+        self.key_choice.setFixedHeight(27)
+        self.key_choice.setToolTip("选择本页要查看的参数。添加第一帧后，在其他时间调节会自动记录。")
+        head.addWidget(self.key_choice, 1)
+        self.at = label("", ACCENT, 11, family=MONO)
+        head.addWidget(self.at)
+        self.frames = KeyTimeline(self.host, lambda: (at for at, _ in self.points))
+        controls.addWidget(self.frames)
+        actions = row(gap=3)
+        controls.addLayout(actions)
+        self.frame_buttons = {}
+        for action, text, glyph, tip in [
+            ("prev", "", "prev", "上一个关键帧"),
+            ("save", "添加", "key", "保存当前参数的关键帧  Ctrl+K"),
+            ("next", "", "next", "下一个关键帧"),
+            ("delete", "删除", "", "删除当前关键帧"),
+            ("clear", "清空", "", "清空此参数的关键帧，保留当前值"),
+        ]:
+            btn = button(text, lambda a=action: self.keyframe(a), glyph, tip,
+                         height=28, size=14, kind="quiet" if action == "save" else "")
+            actions.addWidget(btn, int(action == "save"))
+            self.frame_buttons[action] = btn
+
+    @property
+    def points(self):
+        return self.host.scene.fx.scene_keys.get(self.active_key, [])
+
+    def focus_key(self, key):
+        if self.key_choice.findData(key) >= 0:
+            self.active_key = key
+            self.key_choice.select(key)
+            self.sync_timeline()
+
+    def keyframe(self, action, key=None):
+        host = self.host
+        if host.busy:
+            return
+        if action == "toggle":
+            # Committing a pending number below can itself insert a key.
+            points = host.scene.fx.scene_keys.get(key, [])
+            action = "delete" if locate(points, host.position, host.duration)[1] else "save"
+        focus = host.focusWidget()
+        if isinstance(focus, Readout) and self.isAncestorOf(focus):
+            focus.clearFocus()  # Commit an entered value before saving or seeking.
+        if key is not None:
+            self.focus_key(key)
+        host.pause()
+        key, points = self.active_key, self.points
+        t, length = host.position, host.duration
+        i, current = locate(points, t, length)
+        if action in ("prev", "next"):
+            j = i - 1 if action == "prev" else i + int(current)
+            if 0 <= j < len(points):
+                host.jump(points[j][0] * length)
+            return
+        if (action == "save" and current or action == "delete" and not current
+                or action == "clear" and not points):
+            return
+        host.remember()
+        target = host.scene if key == "response" else host.scene.fx
+        value = sample(points, t / length) if points else getattr(target, key)
+        if action == "save":
+            record(host.scene, key, value, t, length)
+        elif action == "clear" or len(points) == 1:
+            del host.scene.fx.scene_keys[key]
+            setattr(target, key, value)
+        else:
+            points.pop(i)
+        self.sync_keys()
+        host.redraw()
+
+    def sync_keys(self):
+        page = self.pages.currentWidget()
+        visible = [k for k, c in self.controls.items()
+                   if page.isAncestorOf(c.slider) and c.slider.isVisibleTo(page)]
+        tracks = self.host.scene.fx.scene_keys
+        self.key_choice.clear()
+        for key in visible:
+            self.key_choice.addItem(SCENE_RANGES[key][0], key)
+        if self.active_key not in visible:
+            self.active_key = next((k for k in visible if k in tracks), visible[0])
+        self.key_choice.select(self.active_key)
+        self.sync_values(full=True)
+
+    def sync_timeline(self):
+        t, length = self.host.position, self.host.duration
+        points = self.points
+        i, current = locate(points, t, length)
+        self.at.setText(f"{int(t//60):02}:{t%60:05.2f} · {len(points)}")
+        self.frame_buttons["prev"].setEnabled(i > 0)
+        self.frame_buttons["next"].setEnabled(i + int(current) < len(points))
+        self.frame_buttons["delete"].setEnabled(current)
+        self.frame_buttons["clear"].setEnabled(bool(points))
+        self.frame_buttons["save"].setEnabled(not current)
+        self.frames.update()
+
+    def sync_values(self, full=False):
+        host = self.host
+        tracks = host.scene.fx.scene_keys
+        scene = sample_scene(host.scene, host.position / host.duration)
+        for key in (self.controls if full else tracks):
+            control = self.controls[key]
+            if not (control.text.hasFocus() and control.text.isModified()):
+                control.display(scene.response if key == "response" else getattr(scene.fx, key))
+            points = tracks.get(key, [])
+            control.mark(bool(points), locate(points, host.position, host.duration)[1])
+        self.sync_timeline()
+
     def sync(self):
         scene = self.host.scene
-        path = scene.fx.image if scene.fx.background == "image" else ""
+        native = any(item.native for item in scene.composition or ())
+        for widget in self.native_sections:
+            widget.setVisible(native)
+        for page in (1, 3):
+            self.tabs.buttons[page].setVisible(native)
+        if not native and self.pages.currentIndex() in (1, 3):
+            self.select(0)
+        backdrop = scene.composition is None or any(item.native == "background" for item in scene.composition)
+        self.backdrop.setVisible(backdrop)
+        self.free_hint.setVisible(not backdrop)
+        path = scene.fx.image if scene.fx.background in ("image", "video") else ""
+        self.reframe.setVisible(bool(path))
         self.source.setVisible(bool(path))
         self.source.setToolTip(path)
         self.source.setText(self.source.fontMetrics().elidedText(Path(path).name, Qt.TextElideMode.ElideMiddle, 205))
         for key, field in self.choices.items():
             field.select(getattr(scene if key in ("mode", "palette") else scene.fx, key))
-        for key, control in self.controls.items():
-            control.display(scene.response if key == "response" else getattr(scene.fx, key))
+        self.sync_keys()
         for key in ("title", "artist"):
             widget = getattr(self, key)
             value = getattr(self.host.song.track, key)
