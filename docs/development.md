@@ -6,7 +6,7 @@
 
 ## 组件与经典场景
 
-运行 `python tools/showreel.py build/Supernova.mp4` 可生成三景混剪样片。
+运行 `python tools/showreel.py build/Showreel.mp4` 可生成三景混剪样片。
 
 ![工作区](images/studio4.png)
 
@@ -35,7 +35,7 @@
 
 三套场景的片头默认 3.6 秒，最长为视频时长的四分之一。把「片头时长」设为 0 可直接进入主画面。月蚀的银环属于「波形」图层。选用环形频谱时，三套场景都切换到封面居中的构图。经典场景可打开旧版的[柱状](../examples/bars.json)和[环形](../examples/ring.json)布局，保留原有画面和动画。
 
-桌面编辑器支持读取第 1 至 4 版模板。旧版主题在载入时转为保留原始绘制方式的图层。保存时统一使用第 4 版布局，包含主题图层、关键帧和镜头曲线等扩展字段。请使用 4.2 或更新的编辑器打开这类新文件。可将布局 JSON 拖入窗口，保留当前音频、封面和曲目信息。分享时请同时提供外部图片。跨盘符的图片会记录绝对路径。
+桌面编辑器支持读取第 1 至 4 版模板。旧版主题在载入时转为保留原始绘制方式的图层。保存时统一使用第 4 版布局，包含主题图层、关键帧和镜头曲线等扩展字段。请使用 4.3 或更新的编辑器打开这类新文件。可将布局 JSON 拖入窗口，保留当前音频、封面和曲目信息。分享时请同时提供外部图片。跨盘符的图片会记录绝对路径。
 
 渲染器直接加载[随附字体](../krystallized/fonts/README.md)。标题过长会自动缩小，仍放不下时显示省略号。中文与中英混排标题使用 Noto Sans SC 或 Noto Serif SC。
 
@@ -46,19 +46,22 @@
 ```powershell
 python -m pip install -r requirements.txt
 python -m krystallized
-python -m krystallized preview examples/Supernova.wav build/frame.png --template examples/free.json --at 6.05
-python -m krystallized export examples/Supernova.wav build/remix.mp4 --template examples/Remix.json --separate-drums studio --bpm 180 --profile final --audio aac
-python -m krystallized preview examples/Supernova.wav build/drums.png --template examples/Remix.json --tempo-map examples/DrumSketch.json --at 5.5
-python -m krystallized export examples/Supernova.wav build/single.mp4 --theme voltage --profile final --audio aac
-python -m krystallized export examples/Supernova.wav build/medley.mp4 --medley --profile final --audio aac
+python -m krystallized preview krystallized/assets/Untitled.mp3 build/frame.png --template examples/free.json --at 6.05
+python -m krystallized export krystallized/assets/Untitled.mp3 build/remix.mp4 --template examples/Remix.json --drum-track krystallized/assets/drum.mp3 --drum-offset -1 --bpm 150 --first-beat 0.027 --profile final --audio aac
+python -m krystallized preview krystallized/assets/Untitled.mp3 build/drums.png --template examples/Remix.json --tempo-map examples/DrumSketch.json --at 5.5
+python -m krystallized preview krystallized/assets/Untitled.mp3 build/trigger.png --template examples/free.json --camera-midi examples/Camera.mid --push 0.85 --push-attack 0.025 --push-sustain 0.045 --push-decay 0.18 --at 6.46
+python -m krystallized export krystallized/assets/Untitled.mp3 build/single.mp4 --theme voltage --profile final --audio aac
+python -m krystallized export krystallized/assets/Untitled.mp3 build/medley.mp4 --medley --profile final --audio aac
 python -m krystallized export examples/Afterglow.wav build/custom.mp4 --template examples/prism.json --title "暮色余晖" --artist "KrystallizeD Audio"
 ```
 
 - `--template 文件.json` 可使用自由或经典布局。`--bpm 127.5 --first-beat 0.16` 指定速度和首拍秒数，变速时改用 `--tempo-map 节拍图.json`。用 `--beat-offset -25` 将重拍提前 25 毫秒。
 - `--drum-track Drums.wav` 导入鼓轨，`--separate-drums fast` 或 `--separate-drums studio` 分离鼓组。两者选其一。用 `--drum-offset 18` 让鼓轨延后 18 毫秒。使用包含手绘鼓点的节拍图时可直接重建鼓轨。指定其他鼓轨来源会覆盖手绘设置。
 - `--push-threshold -24 --push 0.65` 将鼓轨镜头阈值设为 −24 dBFS、幅度设为 65%。自定义曲线可通过 `--template` 载入。启用鼓轨跟随后，三景自动混剪也沿用镜头推进曲线。
+- `--camera-midi examples/Camera.mid` 载入新 MIDI 并切到 Trigger。`--camera-mode trigger` 可直接使用模板内置的音符时间，`--camera-mode audio` 可切回鼓轨。若没有启用鼓轨，通用画布不做 Audio 推进，经典场景仍按原曲低频和节拍响应。
+- `--midi-offset -25` 把镜头触发时间提前 25 毫秒，范围 ±60,000 毫秒。MIDI 独立于歌曲的 `--bpm`、`--beat-offset` 和 `--drum-offset`。同时指定 `--drum-track` 和 `--camera-midi` 时，鼓轨仍可驱动各图层。
 - `python tools/remix.py` 可重新生成两个自由布局示例文件。旧版的主题、背景和单景特效开关用于经典布局。
-- `gui [音频文件]` 启动桌面编辑器。`demo` 可生成旧版 8 秒示例音乐。运行 `python tools/showreel.py build/Supernova.mp4` 可从合成器重新生成新版配乐和完整混剪。
+- `gui [音频文件]` 启动桌面编辑器。`demo` 可生成旧版 8 秒示例音乐。运行 `python tools/showreel.py build/Showreel.mp4` 可用启动时的音乐和鼓轨生成完整混剪。
 - `preview` 生成 PNG。用 `--at` 指定秒数。命令行可用 `--safe-area-debug` 主动把辅助线绘制到输出上。
 - `export` 生成 H.264、yuv420p、CRF 18、faststart 的 MP4。默认 `--profile draft` 为 720p30，`--profile final` 为 1080p60。音轨可选 `--audio auto|aac|alac`。写入已有文件需显式传入 `--force`。
 - `--seconds N` 表示只处理前 N 秒。命令行只分析片段，桌面端先分析整首再截取，因此两种方式的相对能量归一化、节拍和切点可能略有不同。
@@ -85,6 +88,9 @@ python -m krystallized export examples/Afterglow.wav build/custom.mp4 --template
 | `--intro` / `--outro` | 0.8 / 1.5 | 0–1.5 / 0–2，0 关闭对应过渡 |
 | `--typewriter` | 0 | 0–1.5，逐字显示总时长 |
 | `--decay` | 0.26 | 0.08–1.2，节拍触发后的回弹时长 |
+| `--push-attack` | 0 | 0–2，从触发到峰值。0 时 MIDI 立即达到峰值，鼓轨保留一帧平滑 |
+| `--push-sustain` | 0 | 0–3，到达峰值后的停留时间 |
+| `--push-decay` | 跟随 `--decay` | 0.02–5，镜头单独回落时间，不改变其他节拍动效 |
 | `--hold` / `--trail-time` | 0.24 / 0.18 | 0.04–1.5 / 0.04–0.75，峰值停留与拖尾记忆 |
 | `--drift-period` | 24 | 6–120，光斑基础周期，低频越强漂移越快 |
 | `--shake-period` | 0.16 | 0.08–0.6，平滑随机位移的控制点间隔 |
@@ -99,13 +105,13 @@ python -m krystallized export examples/Afterglow.wav build/custom.mp4 --template
 python tools/build_windows.py
 ```
 
-默认产物在 `dist/KrystallizeD Audio 4.2/`，其中的启动器只负责调用当前目录的 `runtime/pythonw.exe`，参数直接传给 `app/launch.py`。在 Windows 或 Linux 上均可构建。若要指定输出位置，请给出新的文件夹路径。已存在的非空目录会保留。程序、模型与运行库都直接从发布文件夹加载。
+默认产物在 `dist/KrystallizeD Audio 4.3/`，其中的启动器只负责调用当前目录的 `runtime/pythonw.exe`，参数直接传给 `app/launch.py`。在 Windows 或 Linux 上均可构建。若要指定输出位置，请给出新的文件夹路径。已存在的非空目录会保留。程序、模型与运行库都直接从发布文件夹加载。
 
-构建时，脚本会用 `examples/Supernova.wav` 与 `examples/Remix.json` 自动渲染 `Freestyle.mp4`。已有对应的样片时，可以加 `--sample-video 文件路径` 直接复用。成片仅进入发布目录。
+构建时，脚本为 `krystallized/assets/` 中的原曲和鼓轨生成可校验的分析缓存，并用这两轨和 `examples/Remix.json` 自动渲染 `Freestyle.mp4`。已有对应的样片时，可以加 `--sample-video 文件路径` 直接复用。成片仅进入发布目录。
 
-构建脚本从 [Windows 使用说明](windows.md) 和[示例快速上手](../examples/README.md)生成两份便携版 Markdown，自动改写图片和样片链接。只更新文档可运行 `python tools/build_windows.py --readme-only "dist/KrystallizeD Audio 4.2"`。源码中的 `scripts/run.bat` 和 `scripts/verify.bat` 留给开发与自检使用。
+构建脚本从 [Windows 使用说明](windows.md) 和[示例快速上手](../examples/README.md)生成两份便携版 Markdown，自动改写图片和样片链接。只更新文档可运行 `python tools/build_windows.py --readme-only "dist/KrystallizeD Audio 4.3"`。源码中的 `scripts/run.bat` 和 `scripts/verify.bat` 留给开发与自检使用。
 
-程序使用 PySide6 / Qt、OpenCV、Pillow、NumPy、sounddevice、ONNX Runtime 与 imageio-ffmpeg。模型来源、校验值和授权见[离线模型说明](../krystallized/models/README.md)。相关许可随包附带，另见 [Qt LGPL](../tools/Qt-LGPL-3.txt)、[FFmpeg GPL](../tools/FFmpeg-GPL-3.txt) 及[字体授权](../krystallized/fonts/README.md)。可通过源代码重建并替换依赖。内置的两幅幻想插画由图像生成工具创作，示例曲目由 `score.py` 合成。
+程序使用 PySide6 / Qt、OpenCV、Pillow、NumPy、sounddevice、ONNX Runtime 与 imageio-ffmpeg。模型来源、校验值和授权见[离线模型说明](../krystallized/models/README.md)。相关许可随包附带，另见 [Qt LGPL](../tools/Qt-LGPL-3.txt)、[FFmpeg GPL](../tools/FFmpeg-GPL-3.txt) 及[字体授权](../krystallized/fonts/README.md)。可通过源代码重建并替换依赖。内置的两幅幻想插画由图像生成工具创作，示例曲目《ToiletCard》、配套鼓轨和内嵌封面由项目维护者提供，代码的 MIT 许可不涵盖这些媒体。
 
 Linux 和 macOS 可在虚拟环境安装相同依赖后运行 `python -m krystallized`。Linux 图形会话可能还需 Qt 平台插件对应的系统库、PortAudio 和中文字体。无图形环境可使用批量导出和 PNG 预览。仅完整旧版兼容测试还需 Tk。macOS 未做实机验证。
 
@@ -115,7 +121,11 @@ Linux 和 macOS 可在虚拟环境安装相同依赖后运行 `python -m krystal
 
 低频包络取约 30 至 160 Hz 频段的能量，采用较快的上升和较慢的衰减。光斑使用包络积分计算位移。主题模板中的镜头对背景、封面、波形及频谱的合成画面做平滑随机位移与推近，以镜像边缘补齐画面。高亮提取、降采样、高斯模糊和叠加完成后再绘制文字和进度条，避免镜头引起文字抖动或模糊。
 
-镜头推进读取对齐后的鼓轨，按每秒 60 个窗口分别保留左右声道的能量并计算 RMS 电平，单位 dBFS。阈值使用绝对电平，不随歌曲的最高电平改变。自定义曲线使用最多 32 个控制点，按 dBFS 线性插值，起点固定为阈值处的零幅度。纯通用组件画布在合成后对整个画面应用鼓轨推进。
+Audio 模式读取对齐后的鼓轨，按每秒 60 个窗口分别保留左右声道的能量并计算 RMS 电平，单位 dBFS。阈值使用绝对电平，不随歌曲的最高电平改变。自定义曲线使用最多 32 个控制点，按 dBFS 线性插值，起点固定为阈值处的零幅度。纯通用组件画布在合成后对整个画面应用选定的镜头推进。
+
+Trigger 模式从标准 MIDI 文件（格式 0 或 1，最大 16 MiB）合并各轨的非零力度 Note On。每个时刻只记录一次，最多 10 万个触发点。按每四分音符的 tick 数和速度事件逐段换算秒数，缺省为 120 BPM。使用 SMPTE 时间码的文件按帧率和每帧的 tick 数换算。加载后仅保留文件名和触发时间，保存模板时写入 `fx.midi_name` 与 `fx.midi_notes`，不依赖源 MIDI 路径。时间参数和 `fx.midi_offset` 在 JSON 中均以秒计。
+
+两种模式都按当前时间直接求起势、保持与回落的幅度。重叠时取最大值，避免密集音符叠加放大。Trigger 的单次峰值相同，按时间二分查找相邻音符，支持来回拖动、运动模糊子帧和并行渲染。切换到 Audio 时可保留 MIDI 设置。
 
 视频按时间戳渲染并依序送给 FFmpeg。根据 CPU 数量和封面大小使用 1 至 3 个渲染线程，每个渲染器最多预备一帧。线程共享音频特征，只保留有限的静态图层、工作帧及编码缓冲。编码时重新打开原音频，分析副本和试听重采样均不会写入视频。
 

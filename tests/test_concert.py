@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from krystallized.analysis import analyze_wav
+from krystallized.demo import demo_features
 from krystallized.atmosphere import Score
 from krystallized.layout import load_layout, save_layout, theme_preset
 from krystallized.media import Track
@@ -19,10 +19,10 @@ THEMES = ("prism", "voltage", "eclipse")
 class ConcertTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.audio = analyze_wav(EXAMPLES/"Supernova.wav")
+        cls.audio = demo_features()[0]
 
     def setUp(self):
-        self.track = Track("Supernova", "KrystallizeD Audio", None)
+        self.track = Track("ToiletCard", "Mameyudoufu", None)
 
     def render(self, scene, size=(384,216)):
         return Renderer(self.audio,self.track,scene,size)
@@ -36,7 +36,7 @@ class ConcertTests(unittest.TestCase):
             impact = np.asarray(r.frame(6.05))
             self.assertGreater(impact.std(), 26.)
             self.assertGreater(impact.mean(), np.asarray(r.frame(5.98)).mean())
-            for t in (0., 1.5, 3.2, 320/60, 6.34, 14.17, 15.98):
+            for t in (0., 1.5, 3.2, 320/60, 6.34, 14.17, self.audio.duration-.02):
                 self.assertEqual(r.frame(t).size, r.size)
             np.testing.assert_array_equal(impact, np.asarray(r.frame(6.05)))
             rendered.append(impact)

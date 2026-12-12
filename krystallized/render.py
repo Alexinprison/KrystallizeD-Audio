@@ -184,7 +184,7 @@ class Renderer:
             else:
                 img=self._mix.render(layout.composition,seconds,index,bass,pulse,
                                      self.track.cover or theme_art(fx.theme))
-                img=self.scene.drum_push(img,fx,seconds)
+                img=self.scene.camera_push(img,fx,seconds)
             if fx.safe_area_debug:
                 _guides(img)
             return img

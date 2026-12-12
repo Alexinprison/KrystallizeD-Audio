@@ -406,8 +406,9 @@ class Compositor:
         if not hasattr(self,"_thumb"):
             # Use the same song for all cards. Quiet imports and direct-open
             # projects still have meaningful previews without reading the song.
-            self._thumb=Compositor(_demo_features(),replace(self.track,title="Supernova",
-                                       artist="KrystallizeD"),self.size,16.)
+            audio = _demo_features()
+            self._thumb=Compositor(audio,replace(self.track,title="ToiletCard",
+                                       artist="Mameyudoufu"),self.size,audio.duration)
         w,h=self.size
         ratio=(e.width*1280)/(e.height*720)
         width,height=min(.93,.91*h/w*ratio),min(.91,.93*w/h/ratio)
@@ -417,9 +418,6 @@ class Compositor:
         return self._thumb.render([tile],6.05,363,.82,.80,theme_art("voltage"))
 
 
-@lru_cache(maxsize=1)
 def _demo_features():
-    # Snapshot of a short excerpt of the original built-in composition.
-    from .analysis import Analysis
-    with np.load(Path(__file__).with_name("assets")/"preview.npz",allow_pickle=False) as f:
-        return Analysis(**{k:f[k] for k in f.files},duration=16.,bpm=180.)
+    from .demo import demo_features
+    return demo_features()[0]

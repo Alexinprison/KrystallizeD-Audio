@@ -80,14 +80,23 @@ class PortableTests(unittest.TestCase):
             build_windows.check_models()
 
     def test_fresh_source_maps_docs_and_renders_the_sample(self):
+        from krystallized.demo import MUSIC, DRUMS
         examples = self.out / "examples"
-        self.out.mkdir()
+        assets = self.out / "app/krystallized/assets"
+        assets.mkdir(parents=True)
+        for audio in (MUSIC, DRUMS):
+            self.assertTrue(audio.is_file())
+            (assets / audio.name).touch()
         with patch.object(build_windows.subprocess, "run") as run:
             build_windows.prepare_examples(examples, None)
             run.assert_called_once()
             cmd = run.call_args.args[0]
             self.assertIn(examples / "Freestyle.mp4", cmd)
             self.assertIn(examples / "Remix.json", cmd)
+            self.assertIn(MUSIC, cmd)
+            self.assertEqual(cmd[cmd.index("--drum-track")+1], DRUMS)
+            self.assertNotIn("--separate-drums", cmd)
+            self.assertTrue((examples / "Camera.mid").is_file())
             self.assertTrue(run.call_args.kwargs["check"])
         (examples / "Freestyle.mp4").touch()
         build_windows.write_guides(self.out)
@@ -96,6 +105,9 @@ class PortableTests(unittest.TestCase):
         self.assertIn("](examples/快速上手.md)", guide)
         self.assertIn("](examples/Freestyle.mp4)", guide)
         self.assertIn("](examples/camera.png)", guide)
+        self.assertIn("](examples/trigger.png)", guide)
+        self.assertIn("](app/krystallized/assets/Untitled.mp3)", guide)
+        self.assertIn("](../app/krystallized/assets/drum.mp3)", start)
         self.assertIn("](../README.md)", start)
         self.assertIn("](Freestyle.mp4)", start)
         self.assertNotIn("<!-- sample -->", guide + start)

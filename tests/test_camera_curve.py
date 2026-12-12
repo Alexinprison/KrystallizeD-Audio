@@ -4,12 +4,13 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from krystallized.analysis import analyze_pcm, analyze_stem
 from krystallized.camera_curve import drum_amplitude, response
@@ -174,11 +175,85 @@ class CameraDialogTests(unittest.TestCase):
         d.choose("linear")
         d.threshold.setValue(-20.)
         d.amount.setValue(50.)
-        self.assertEqual(d.values, dict(push=.5, push_curve=[[0., 1.]], push_threshold=-20.))
+        self.assertEqual(replace(fx, **d.values),
+                         Effects(push=.5, push_curve=[[0., 1.]], push_threshold=-20.))
         d.reset()
-        self.assertEqual(d.values, dict(push=.58, push_curve=[], push_threshold=-36.))
+        self.assertEqual(replace(fx, **d.values), fx)
         d.choose("custom")
         d.accept()
         self.assertEqual(d.result(), QDialog.DialogCode.Accepted)
         replace(fx, **d.values).validate()
         self.assertEqual(fx, Effects())
+
+    def test_midi_import_preview_and_switching_without_drums(self):
+        fx = Effects(decay=.26)
+        d = CameraDialog(None, fx, analyze_pcm(np.zeros(24000*8)), 1.5)
+        self.addCleanup(d.deleteLater)
+        d.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        d.show()
+        self.app.processEvents()
+        d.mode.buttons["trigger"].click()
+        self.assertFalse(d.confirm.isEnabled())
+        d.accept()
+        self.assertNotEqual(d.result(), QDialog.DialogCode.Accepted)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "弹跳.midi"
+            path.write_bytes(bytes.fromhex(
+                "4d546864 00000006 0000 0001 0060 4d54726b 0000000c "
+                "00 90 24 40 60 90 26 55 00 ff 2f 00"))
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")):
+                d.pick_midi.click()
+            self.assertTrue(d.confirm.isEnabled())
+            self.assertEqual(d.values["midi_notes"], (0., .5))
+            self.assertEqual(d.values["midi_name"], path.name)
+            path.write_bytes(b"broken")
+            with patch.object(QMessageBox, "warning") as warning:
+                d.load_midi(path)
+                warning.assert_called_once()
+        # A failed replacement leaves the previous parsed notes intact.
+        d.amount.setValue(80)
+        d.attack.setValue(64)
+        d.sustain.setValue(90)
+        self.assertTrue(d.follow.isChecked())
+        self.assertEqual(d.decay.value(), 260)
+        d.decay.setValue(155)
+        self.assertFalse(d.follow.isChecked())
+        d.offset.setValue(-73)
+        self.app.processEvents()
+        self.assertIn("2 个触发点", d.summary.text())
+        self.assertIn("2.80%", d.peak.text())
+        self.assertLess(d.minimumSizeHint().height(), 640)
+        graph = d.trigger_graph
+        before = graph.grab().toImage()
+        QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=graph.strip().center().toPoint())
+        self.assertNotEqual(graph.grab().toImage(), before)
+        d.mode.buttons["audio"].click()
+        self.assertEqual(d.values["camera_mode"], "audio")
+        self.assertEqual(d.values["push_decay"], .155)
+        d.mode.buttons["trigger"].click()
+        expected = replace(fx, camera_mode="trigger", midi_name="弹跳.midi", midi_notes=(0., .5),
+                           push=.8, push_attack=.064, push_sustain=.09, push_decay=.155, midi_offset=-.073)
+        self.assertEqual(replace(fx, **d.values), expected)
+        d.confirm.click()
+        self.assertEqual(d.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(fx, Effects(decay=.26))
+
+    def test_clear_and_restore_trigger_settings(self):
+        fx = Effects(camera_mode="trigger", midi_notes=(2.,), midi_name="cue.mid",
+                     push_decay=.6, midi_offset=.025)
+        d = CameraDialog(None, fx)
+        self.addCleanup(d.deleteLater)
+        self.assertTrue(d.mode.buttons["trigger"].isChecked())
+        self.assertFalse(d.follow.isChecked())
+        d.follow.click()
+        self.assertIsNone(d.values["push_decay"])
+        self.assertEqual(d.decay.value(), 340.)
+        d.remove_midi.click()
+        self.assertFalse(d.confirm.isEnabled())
+        self.assertEqual(d.values["midi_notes"], ())
+        self.assertEqual(d.values["midi_offset"], 0.)
+        d.mode.buttons["audio"].click()
+        self.assertTrue(d.confirm.isEnabled())
+        d.reset()
+        self.assertEqual(replace(fx, **d.values), fx)
+        self.assertTrue(d.confirm.isEnabled())

@@ -2,13 +2,21 @@
 
 [完整 Windows 使用说明](../docs/windows.md)<!-- sample -->
 
-打开编辑器，保留启动时的《Supernova》。如果已经换歌，可以重新导入 [Supernova.wav](Supernova.wav)。
+打开编辑器，保留启动时的《ToiletCard》。[Untitled.mp3](../krystallized/assets/Untitled.mp3) 是原曲，[drum.mp3](../krystallized/assets/drum.mp3) 是独立鼓轨。启动时已经对齐，按空格可从头试听。
 
 | 想试什么 | 选哪个文件 | 在哪里打开 |
 | --- | --- | --- |
 | 从启动时的 10 层画布开始 | [free.json](free.json) | 顶部「模板库 → 从文件加载模板」 |
 | 编辑 Freestyle 的 19 个图层 | [Remix.json](Remix.json) | 顶部「模板库 → 从文件加载模板」 |
+| 让镜头按 40 个指定音符推进 | [Camera.mid](Camera.mid) | 「鼓轨 → 镜头推进曲线 → Trigger · MIDI → 选择 MIDI…」 |
 | 修改底鼓、军鼓和踩镲 | [DrumSketch.json](DrumSketch.json) | 右下角「鼓轨 → 加载节拍图」 |
+
+## 怎样对比 Audio 和 Trigger？
+
+1. 保留默认的 **Audio · 鼓轨**，播放前 8 秒，观察镜头随鼓声强弱推进。
+2. 按 `Ctrl+M`，选「镜头推进曲线 → Trigger · MIDI」，点「选择 MIDI…」，打开 [Camera.mid](Camera.mid)。图上橙线是触发点，点击下方时间条可查看不同段落。
+3. 先设峰值 `85%`、Attack `0 ms`、Sustain `45 ms`、Decay `180 ms`。应用后按 `Home` 和空格。前两个触发点位于 0.027 秒和 1.627 秒，听到其他鼓声时镜头也能保持稳定。
+4. 把 Attack 改为 `25 ms` 比较起势。如果希望峰值仍与音符对齐，把 MIDI 偏移改成 `-25 ms`。按 `Ctrl+S` 可以保存触发点和参数。
 
 ## 用模板调整画面
 
@@ -18,9 +26,9 @@
 
 ## 复现样片
 
-1. 加载 `Remix.json`，在「鼓轨」菜单选「精细分离鼓组」。
-2. 按 `Ctrl+B`，选「手动 BPM 与分段变速」。第一拍填 `0` 秒，速度填 `180`，点「应用」。
-3. 按 `Home`，再按空格播放。留意第 6、10、14 秒附近的构图变化。
+1. 启动后加载 `Remix.json`。该模板使用 Audio 模式，沿用已对齐的鼓轨。
+2. 按 `Ctrl+B` 可核对启动设置。首拍为 `0.027` 秒，速度为 `150 BPM`，鼓轨偏移为 `-0.001` 秒。
+3. 按 `Home`，再按空格播放。留意第 8、14.4、25.6 秒附近的构图变化。
 4. 按 `Ctrl+E`，选「当前布局」「正式」和「AAC 兼容」，留空「截取前几秒」。
 
 ## 试画一段鼓点

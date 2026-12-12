@@ -22,13 +22,19 @@ from .tempo_dialog import TempoDialog
 
 class SoundCommands:
     def audio_reset(self):
-        self.raw_analysis=self.song.analysis
         self.beats=BeatSettings()
         self.lazy=False
         self.drum_path=self.drum_analysis=self.drum_source=None
         self.drum_name=""
         self.monitor_drums=False
         self.audio_cache=tempfile.TemporaryDirectory(prefix="kd-audio-",ignore_cleanup_errors=True)
+        if self.song is None:
+            from .demo import DRUMS, load_demo
+            self.song, self.drum_path, self.drum_analysis, self.beats = load_demo(Path(self.audio_cache.name))
+            self.drum_source, self.drum_name = DRUMS, DRUMS.name
+        self.raw_analysis=self.song.analysis
+        if self.drum_analysis is not None:
+            self.song.analysis=timed_analysis(self.raw_analysis,self.beats,self.drum_analysis)
 
     def load_audio(self,path,mode=None):
         if self.busy:

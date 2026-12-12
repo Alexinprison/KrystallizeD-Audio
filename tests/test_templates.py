@@ -29,7 +29,7 @@ class TemplateTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.root = Path(tmp.name)
         self.addCleanup(tmp.cleanup)
-        self.s = Studio(EXAMPLES/"Supernova.wav")
+        self.s = Studio()
         self.addCleanup(self.s.close)
         self.s.resize(1280,720)
         self.s.show()

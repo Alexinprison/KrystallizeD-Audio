@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 import sys
-import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,11 +24,9 @@ from .free_widgets import LayerStack,LayerInspector
 from .sound_editor import SoundCommands
 from .catalog import make
 from .compositor import read_picture
-from .analysis import analyze_wav
 from .artwork import theme_art
-from .demo import write_showcase
 from .templates import TemplateCommands
-from .media import AUDIO_EXTENSIONS, Track, find_ffmpeg
+from .media import AUDIO_EXTENSIONS
 from .playback import Player
 from .project import AUDIO_MODES, Project, clip_duration, load_cover
 from .render import Renderer
@@ -224,7 +221,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
     progress_changed = Signal(int)
     completed = Signal(object)
 
-    def __init__(self, demo: Path, creative=True):
+    def __init__(self, demo: Path | None = None, creative=True):
         super().__init__()
         setup(QApplication.instance())
         self.setWindowTitle("KrystallizeD Audio")
@@ -232,11 +229,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.setMinimumSize(760, 480)
         screen = self.screen().availableGeometry()
         self.resize(min(1520, max(760, screen.width()-48)), min(930, max(480, screen.height()-76)))
-        try:
-            ffmpeg = find_ffmpeg()
-        except FileNotFoundError:
-            ffmpeg = None
-        self.song = Project(demo, Track("Supernova", "KrystallizeD Audio", None), analyze_wav(demo), ffmpeg)
+        self.song = Project.open(demo) if demo is not None else None
         self.setup_template("mix" if creative else "prism")
         self.audio_reset()
         self.position = min(self.duration*.5, 6.05)
@@ -519,7 +512,9 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.redraw()
 
     def snapshot(self):
-        return copy.deepcopy(self.scene), replace(self.song.track)
+        # MIDI times are immutable. Reuse them across snapshots taken each frame.
+        notes = self.scene.fx.midi_notes
+        return copy.deepcopy(self.scene, {id(notes): notes}), replace(self.song.track)
 
     def history_entry(self):
         return (*self.snapshot(), self.template, self.selected)
@@ -941,11 +936,8 @@ def launch(path=None):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("KrystallizeD Audio")
     setup(app)
-    with tempfile.TemporaryDirectory(prefix="krystallized-", ignore_cleanup_errors=True) as folder:
-        demo = Path(folder)/"Supernova.wav"
-        write_showcase(demo)
-        window = Studio(demo)
-        window.show()
-        if path:
-            QTimer.singleShot(0, lambda: window.open(Path(path)))
-        app.exec()
+    window = Studio()
+    window.show()
+    if path:
+        QTimer.singleShot(0, lambda: window.open(Path(path)))
+    app.exec()

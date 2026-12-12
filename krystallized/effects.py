@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
+import math
 from pathlib import Path
 
 from PIL import Image
 
 from .camera_curve import DEFAULT_THRESHOLD, validate_curve
+from .midi import MAX_NOTES
 
 THEMES = {"prism": "棱镜", "voltage": "电弧", "eclipse": "月蚀", "legacy": "经典"}
 LEVELS = {"low": "低", "medium": "中", "high": "高"}
@@ -46,6 +48,15 @@ class Effects:
     push: float = _control("镜头推近", .58)
     push_threshold: float = DEFAULT_THRESHOLD
     push_curve: list[list[float]] = field(default_factory=list)
+    camera_mode: str = "audio"
+    push_attack: float = 0.
+    push_sustain: float = 0.
+    push_decay: float | None = None
+    # Store absolute note times with the template. They never depend on a
+    # local MIDI file, transport state or the song's tempo analysis.
+    midi_notes: tuple[float, ...] = ()
+    midi_name: str = ""
+    midi_offset: float = 0.
     bloom: float = _control("高光泛光", .38)
     grain: float = _control("颗粒", 0.)
     blur: float = _control("运动模糊", 0.)
@@ -78,13 +89,38 @@ class Effects:
         gain = 1. if name == "tracking" else _GAIN[self.intensity]
         return max(0., min(1., getattr(self, name) * gain))
 
+    def _validate_camera(self):
+        validate_curve(self.push_threshold, self.push_curve)
+        if self.camera_mode not in ("audio", "trigger"):
+            raise ValueError("镜头模式须为 Audio 或 Trigger。")
+        for value, name, low, high in (
+            (self.push_attack, "镜头起音", 0., 2.),
+            (self.push_sustain, "峰值保持时间", 0., 3.),
+            (self.decay if self.push_decay is None else self.push_decay, "镜头回落", .02, 5.),
+            (self.midi_offset, "MIDI 偏移", -60., 60.),
+        ):
+            if type(value) not in (float, int) or not low <= value <= high:
+                raise ValueError(f"{name}应在 {low:g} 到 {high:g} 秒之间。")
+        if not isinstance(self.midi_name, str) or len(self.midi_name) > 255:
+            raise ValueError("无效的 MIDI 文件名。")
+        if not isinstance(self.midi_notes, (tuple, list)) or len(self.midi_notes) > MAX_NOTES:
+            raise ValueError(f"最多支持 {MAX_NOTES} 个 MIDI 触发时间。")
+        if self.camera_mode == "trigger" and not self.midi_notes:
+            raise ValueError("Trigger 模式需要含有音符的 MIDI 文件。")
+        prev = -1.
+        for t in self.midi_notes:
+            if type(t) not in (float, int) or not 0 <= t < math.inf or t <= prev:
+                raise ValueError("MIDI 触发时间应非负且严格递增。")
+            prev = t
+        self.midi_notes = tuple(self.midi_notes)
+
     def validate(self, directory: Path | None = None) -> None:
         if (self.theme not in THEMES or self.intensity not in LEVELS or self.align not in ALIGNS or self.font not in FONTS
                 or self.edge_style not in EDGE_STYLES
                 or self.background not in BACKGROUNDS or type(self.safe_area_debug) is not bool
                 or type(self.image) is not str):
             raise ValueError("无效的特效、排版或背景选项。")
-        validate_curve(self.push_threshold, self.push_curve)
+        self._validate_camera()
         for key, (label, lo, hi) in RANGES.items():
             value = getattr(self, key)
             if type(value) not in (float, int) or not lo <= value <= hi:

@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from krystallized.analysis import analyze_wav
+from krystallized.demo import demo_features
 from krystallized.catalog import recipes
 from krystallized.composition import KINDS, STYLES
 from krystallized.free_widgets import LayerInspector, LayerStack
@@ -26,7 +26,7 @@ class CustomPanelTests(unittest.TestCase):
         args = ["test", "-platform", "offscreen"] if os.name == "posix" else ["test"]
         cls.app = QApplication.instance() or QApplication(args)
         setup(cls.app)
-        cls.audio = analyze_wav(Path(__file__).resolve().parents[1]/"examples"/"Supernova.wav")
+        cls.audio = demo_features()[0]
 
     def setUp(self):
         host = self.host = QWidget()

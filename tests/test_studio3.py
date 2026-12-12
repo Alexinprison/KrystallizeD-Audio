@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+import wave
 from unittest.mock import patch
 
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
@@ -13,7 +14,7 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
-from krystallized.demo import write_demo, write_showcase
+from krystallized.demo import MUSIC, DRUMS, write_demo
 from krystallized.effects import RANGES, THEMES
 from krystallized.templates import builtin
 from krystallized.layout import load_layout
@@ -32,11 +33,9 @@ class DesktopTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         cls.folder = Path(folder.name)
-        cls.demo = cls.folder / "Supernova.wav"
-        write_showcase(cls.demo)
 
     def setUp(self):
-        self.s = Studio(self.demo,creative=False)
+        self.s = Studio(creative=False)
         self.s.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
         self.s.resize(1280, 740)
         self.s.show()
@@ -62,6 +61,39 @@ class DesktopTests(unittest.TestCase):
         self.s.deleteLater()
         self.app.processEvents()
         self.warning.assert_not_called()
+
+    def test_paired_music_and_drum_monitor(self):
+        s = self.s
+        self.assertEqual(s.song.path, MUSIC)
+        self.assertEqual((s.song.track.title, s.song.track.artist), ("ToiletCard", "Mameyudoufu"))
+        self.assertIsNotNone(s.song.track.cover)
+        self.assertAlmostEqual(s.duration, 28.32, places=3)
+        self.assertEqual(s.song.analysis.bpm, 150.)
+        self.assertAlmostEqual(s.song.analysis.beat_times[0], .027)
+        self.assertTrue(s.beats.drums)
+        self.assertEqual(s.drum_source, DRUMS)
+        self.assertEqual(s.beats.drum_offset, -1.)
+        self.assertIs(s.song.analysis.drum_db, s.drum_analysis.rms_db)
+        self.assertIsNot(s.song.analysis.drum_db, s.raw_analysis.rms_db)
+        self.assertGreater(s.song.analysis.drum_db.max(), s.scene.fx.push_threshold)
+        aligned = s.drum_path
+        with wave.open(str(aligned), "rb") as stream:
+            self.assertEqual(stream.getnchannels(), 2)
+            self.assertAlmostEqual(stream.getnframes()/stream.getframerate(), s.duration)
+        with patch.object(s.player, "play") as play:
+            s.toggle()
+            play.assert_called_once_with(MUSIC, 0., s.song.ffmpeg)
+            s.listen_to(True)
+            play.assert_called_with(aligned, 0., s.song.ffmpeg)
+            with patch("krystallized.project.export_video") as mux:
+                s.song.export(self.folder/"demo.mp4", s.output_scene(), seconds=.1)
+            self.assertEqual(mux.call_args.args[0], MUSIC)
+            s.listen_to(False)
+            play.assert_called_with(MUSIC, 0., s.song.ffmpeg)
+        s.forget_drums()
+        self.assertFalse(aligned.exists())
+        self.assertTrue(DRUMS.is_file())
+        self.assertIsNone(s.song.analysis.drum_db)
 
     def test_preview_and_inspector(self):
         s = self.s
@@ -101,7 +133,7 @@ class DesktopTests(unittest.TestCase):
         QTest.keyClicks(editor.title, "Fog Lake")
         self.assertEqual(s.song.track.title, "Fog Lake")
         s.undo()
-        self.assertEqual(editor.title.text(), "Supernova")
+        self.assertEqual(editor.title.text(), "ToiletCard")
         s.redo()
         s.set_theme("voltage")
         self.assertEqual(s.song.track.title, "Fog Lake")
@@ -177,6 +209,11 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(s.busy)
         self.wait_for(lambda: not s.busy)
         self.assertEqual(s.song.path, audio)
+        self.assertIsNone(s.drum_source)
+        self.assertIsNone(s.drum_path)
+        self.assertFalse(s.beats.drums)
+        self.assertEqual(s.beats.mode, "auto")
+        self.assertIsNone(s.song.analysis.drum_db)
         self.assertEqual(s.scene.fx.theme, "eclipse")
         self.assertFalse(s.past)
         dialog = ExportDialog(s)

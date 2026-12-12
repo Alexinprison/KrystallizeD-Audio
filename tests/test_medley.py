@@ -1,12 +1,9 @@
 """The demo and user projects use one continuous, seekable concert timeline."""
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
 
-from krystallized.analysis import analyze_pcm, analyze_wav
-from krystallized.demo import write_showcase
+from krystallized.analysis import analyze_pcm
 from krystallized.media import Track
 from krystallized.medley import Medley
 
@@ -15,12 +12,12 @@ class MedleyTests(unittest.TestCase):
     size = (480, 270)
     track = Track("星光", "Guest", None)
 
-    def test_showcase_timing_and_seek(self):
-        with TemporaryDirectory() as folder:
-            path = Path(folder)/"music.wav"
-            write_showcase(path)
-            audio = analyze_wav(path)
-        # Editing follows the audio even under an unrelated filename and title.
+    def test_accents_and_seek(self):
+        # Three impulses at known times test the edits independently of demo music.
+        pcm = np.zeros(16 * 24000, np.float32)
+        for t in (6, 10, 14):
+            pcm[t*24000:t*24000+480] = np.hanning(480)
+        audio = analyze_pcm(pcm)
         reel = Medley(audio, self.track, self.size)
         self.assertEqual(reel.duration, 16)
         self.assertEqual(reel.cuts, (6., 10., 14.))

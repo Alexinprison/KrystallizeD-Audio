@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .artwork import landscape
-from .camera_curve import MAX_ZOOM, drum_amplitude
+from .camera_curve import MAX_ZOOM, drum_amplitude, trigger_amplitude
 
 # The encoder also needs CPU time. Tiny OpenCV filters do poorly with a worker
 # per logical processor, particularly on Windows machines with many cores.
@@ -51,7 +51,8 @@ def _camera(size, fx, seconds, bass, pulse, audio=None):
     w, h = size
     opening = _smooth(seconds / .12)
     shake = min(1., .28 * bass + .72 * pulse) * fx.amount("shake") * opening
-    level = drum_amplitude(audio, fx, seconds)
+    level = (trigger_amplitude(fx, seconds) if fx.camera_mode == "trigger"
+             else drum_amplitude(audio, fx, seconds))
     if level is None:
         level = min(1., .42 * bass + .58 * pulse) * opening
     # Measured drum hits can start on the very first PCM sample.
@@ -240,9 +241,9 @@ class Scene:
         noise = cv2.cvtColor(crop, cv2.COLOR_GRAY2RGB)
         cv2.addWeighted(rgb, 1., noise, amount, -128 * amount, dst=rgb)
 
-    def drum_push(self, img, fx, seconds):
-        """Add just the drum camera to a composition with its own light passes."""
-        if not fx.push or getattr(self.audio, "drum_db", None) is None:
+    def camera_push(self, img, fx, seconds):
+        """Add just the selected camera to a composition with its own light passes."""
+        if not fx.push or (fx.camera_mode == "audio" and getattr(self.audio, "drum_db", None) is None):
             return img
         camera = replace(fx, shake=0., hue=0., flash=0., bloom=0., grain=0.)
         return self.finish(img, camera, seconds, 0., 0.)

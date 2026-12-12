@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 from .analysis import Analysis
+from .camera_curve import camera_decay
 from .layout import theme_preset
 from .media import Track
 from .render import Renderer
@@ -106,10 +107,15 @@ class Medley:
         self.focus = {"prism": (.34, .50), "voltage": (.62, .51)}
         for key in dict.fromkeys(self.shots):
             layout = theme_preset(key)
-            if camera is not None and getattr(analysis, "drum_db", None) is not None:
-                layout.fx.push = camera.push
-                layout.fx.push_curve = camera.push_curve
-                layout.fx.push_threshold = camera.push_threshold
+            if camera is not None and (camera.camera_mode == "trigger" or
+                                       getattr(analysis, "drum_db", None) is not None):
+                # Resolve gain and linked decay before changing themes. Leave
+                # each theme's own pulse, shake and lighting presets intact.
+                layout.fx.push = camera.amount("push")
+                layout.fx.push_decay = camera_decay(camera)
+                for attr in ("camera_mode", "midi_notes", "midi_name", "midi_offset",
+                             "push_attack", "push_sustain", "push_curve", "push_threshold"):
+                    setattr(layout.fx, attr, getattr(camera, attr))
             layout.fx.opener = 3.6 if key == "prism" and self.duration >= 5 else 0.
             if self.duration < 1.:
                 layout.fx.intro = layout.fx.outro = 0.

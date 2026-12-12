@@ -1,8 +1,9 @@
-"""Rebuild the editable Supernova examples entirely from standard layers.
+"""Rebuild the editable demo examples entirely from standard layers.
 
 Run with the project Python. To render the animated mix, use
-python -m krystallized export examples/Supernova.wav build/Freestyle.mp4 \
-    --template examples/Remix.json --separate-drums studio --bpm 180 \
+python -m krystallized export krystallized/assets/Untitled.mp3 build/Freestyle.mp4 \
+    --template examples/Remix.json --drum-track krystallized/assets/drum.mp3 \
+    --drum-offset -1 --bpm 150 --first-beat 0.027 \
     --profile final --audio aac --force
 """
 from __future__ import annotations
@@ -17,19 +18,31 @@ if __package__ in (None, ""):
 
 from krystallized.catalog import first_mix, make, put
 from krystallized.layout import save_layout, theme_preset
+from krystallized.demo import FIRST_BEAT, BPM
+
+
+def position(cue):
+    """Fit the original 16-count choreography to the demo's phrase changes."""
+    beat = 60 / BPM
+    anchors = [(0, 0.), (6, FIRST_BEAT + 20*beat), (10, FIRST_BEAT + 36*beat),
+               (14, FIRST_BEAT + 64*beat), (16, 28.32)]
+    for (a, start), (b, stop) in zip(anchors, anchors[1:]):
+        if a <= cue <= b:
+            return (start + (stop-start)*(cue-a)/(b-a)) / anchors[-1][1]
+    raise ValueError(cue)
 
 
 def animate(layer, *cues):
     """Each cue carries seconds, centre in 720p design pixels, zoom, alpha and roll."""
     for at, x, y, zoom, alpha, *roll in cues:
-        layer.record(at / 16, replace(layer, x=x/1280, y=y/720, scale=zoom,
+        layer.record(position(at), replace(layer, x=x/1280, y=y/720, scale=zoom,
                                      opacity=alpha, angle=roll[0] if roll else 0.))
     return layer
 
 
 def fade(layer, *cues):
     for at, alpha in cues:
-        layer.record(at / 16, replace(layer, opacity=alpha))
+        layer.record(position(at), replace(layer, opacity=alpha))
     return layer
 
 
@@ -39,8 +52,7 @@ def remix():
     cyan, sapphire = "#53EEFE", "#587BFF"
     ivory, brass, ember = "#FFF4DA", "#FFC977", "#FF612D"
     violet = "#A556FF"
-    # The D-major opening is quiet. Slow parallax and a rotating dial establish
-    # the centre before the drum roll and the rest at 70 sixteenth notes.
+    # Slow parallax and a rotating dial establish the centre.
     nebula = replace(nebula, name="蓝色星云", color="#3789EB", color2="#A457E7",
                      thickness=.41, smooth=.11, gain=1.28)
     solar = make("background", "cosmos", name="日冕星云", locked=True, color=ember,
@@ -58,7 +70,7 @@ def remix():
     rays = put(make("light","rays"),640,304,1230,880, name="金色衍射",
                driver="drums", target="glow", amount=.37, glow=.62, thickness=.48,
                color=brass, color2=ember, gain=1.24)
-    # The same optical assembly changes position on the two four-second phrases.
+    # The same optical assembly changes position at phrase boundaries.
     def assembly(item, alpha, middle, last, spin=0):
         return animate(item,
             (0,640,286,.82,alpha*.63,-25*spin),(.81,640,286,.97,alpha,-20*spin),

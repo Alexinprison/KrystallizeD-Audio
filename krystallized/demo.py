@@ -1,10 +1,25 @@
-"""Generate an original, deterministic, 120 BPM stereo demo without downloads."""
+"""Paired default music and drums, plus a synthetic WAV for the CLI demo."""
 from __future__ import annotations
 
+from functools import lru_cache
+import hashlib
+import tempfile
 import wave
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
+
+ASSETS = Path(__file__).with_name("assets")
+MUSIC = ASSETS / "Untitled.mp3"
+DRUMS = ASSETS / "drum.mp3"
+_CACHE = ASSETS / "preview.npz"
+
+# Both tracks carry a 150 BPM tag. Their first downbeat is 27 ms into the
+# decoded mix, with the matching drum transients about 52 samples later at 48 kHz.
+BPM = 150.
+FIRST_BEAT = .027
+DRUM_OFFSET = -1.  # milliseconds
 
 RATE = 48000
 
@@ -57,20 +72,75 @@ def write_demo(path: Path, duration: float = 8) -> None:
             count -= len(data)
 
 
-def write_showcase(path: Path) -> None:
-    """Write Supernova with standard RIFF INFO title and artist tags."""
-    from .score import supernova
+def _signature():
+    digest = hashlib.sha256(str(DRUM_OFFSET).encode())
+    for path in (MUSIC, DRUMS):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
 
-    def chunk(name: bytes, data: bytes) -> bytes:
-        return name + len(data).to_bytes(4, "little") + data + b"\0" * (len(data) % 2)
 
-    data = supernova(RATE)
-    tags = chunk(b"INAM", b"Supernova\0") + chunk(b"IART", b"KrystallizeD Audio\0")
-    with Path(path).open("wb") as stream:
-        with wave.open(stream, "wb") as out:
-            out.setparams((2, 2, RATE, len(data), "NONE", ""))
-            out.writeframes(data.tobytes())
-        stream.write(chunk(b"LIST", b"INFO" + tags))
-        length = stream.tell() - 8
-        stream.seek(4)
-        stream.write(length.to_bytes(4, "little"))
+def _analyze_demo():
+    from .analysis import analyze, analyze_stem
+    from .drums import prepare_stem
+    from .media import find_ffmpeg
+
+    ffmpeg = find_ffmpeg()
+    raw = analyze(MUSIC, ffmpeg)
+    with tempfile.TemporaryDirectory() as directory:
+        aligned = Path(directory) / "drum.wav"
+        prepare_stem(DRUMS, aligned, ffmpeg, raw.duration, DRUM_OFFSET)
+        return raw, analyze_stem(aligned, ffmpeg)
+
+
+def write_demo_cache(path: Path) -> None:
+    """Precompute numeric features in the portable build. Never cache PCM or paths."""
+    arrays = {}
+    for prefix, analysis in zip(("mix_", "drum_"), _analyze_demo()):
+        for name, value in vars(analysis).items():
+            if value is not None:
+                arrays[prefix + name] = value
+    np.savez_compressed(path, signature=_signature(), **arrays)
+
+
+def _restore(data, prefix):
+    from .analysis import Analysis
+
+    fields = {}
+    for key in data.files:
+        if key.startswith(prefix):
+            value = data[key]
+            fields[key.removeprefix(prefix)] = value if value.ndim else value.item()
+    return Analysis(**fields)
+
+
+@lru_cache(maxsize=1)
+def _features(signature):
+    try:
+        with np.load(_CACHE, allow_pickle=False) as data:
+            if data["signature"].item() == signature:
+                return _restore(data, "mix_"), _restore(data, "drum_")
+    except (OSError, ValueError, TypeError, KeyError, EOFError, BadZipFile):
+        pass  # A source checkout or a stale release can analyze the two files directly.
+    return _analyze_demo()
+
+
+def demo_features():
+    """Share features between studio windows and component previews."""
+    return _features(_signature())
+
+
+def load_demo(folder: Path):
+    """Keep independent playback and aligned drum sources for the current window."""
+    from .drums import prepare_stem
+    from .media import find_ffmpeg, read_track
+    from .project import Project
+    from .rhythm import BeatSettings, Segment
+
+    ffmpeg = find_ffmpeg()
+    raw, stem = demo_features()
+    project = Project(MUSIC, read_track(MUSIC, ffmpeg), raw, ffmpeg)
+    settings = BeatSettings(mode="manual", segments=[Segment(FIRST_BEAT, BPM)],
+                            drums=True, drum_offset=DRUM_OFFSET)
+    aligned = folder / "demo" / "aligned.wav"
+    prepare_stem(DRUMS, aligned, ffmpeg, raw.duration, DRUM_OFFSET)
+    return project, aligned, stem, settings

@@ -60,6 +60,12 @@ def _parser():
         style.add_argument("--background-image", type=Path, help="使用指定图片作为背景")
         style.add_argument("--intensity", choices=LEVELS, help="全部特效的强度档位")
         controls = p.add_argument_group("特效强度与时间", "强度范围 0–1，设为 0 关闭。时间参数以秒计。")
+        controls.add_argument("--camera-mode", choices=("audio", "trigger"), help="跟随鼓组电平或 MIDI 音符")
+        controls.add_argument("--camera-midi", type=Path, help="导入 MIDI 文件并启用 Trigger")
+        controls.add_argument("--midi-offset", type=float, metavar="MS", help="MIDI 偏移毫秒，正值延后")
+        controls.add_argument("--push-attack", type=float, help="从触发到镜头峰值的秒数 (0–2)")
+        controls.add_argument("--push-sustain", type=float, help="镜头峰值保持秒数 (0–3)")
+        controls.add_argument("--push-decay", type=float, help="镜头回落秒数 (0.02–5)，默认跟随节拍回弹")
         controls.add_argument("--push-threshold", type=float, metavar="DBFS",
                               help="鼓轨镜头推进阈值，单位 dBFS")
         for key, (label, lo, hi) in RANGES.items():
@@ -149,7 +155,7 @@ def _run(args):
                 raise ValueError("预览需指定 .png 路径和非负时间点。")
         elif output.suffix.lower() != ".mp4":
             raise ValueError("视频文件扩展名应为 .mp4。")
-        for source in (args.input,args.cover,args.template,args.drum_track,args.tempo_map):
+        for source in (args.input,args.cover,args.template,args.drum_track,args.tempo_map,args.camera_midi):
             if source and output.exists() and source.exists() and output.samefile(source):
                 raise ValueError("输出不能覆盖输入文件。")
         layout = load_layout(args.template) if args.template else None
@@ -161,10 +167,20 @@ def _run(args):
             layout.palette = args.palette
         if args.layout:
             layout.set_align(args.layout)
-        for key in ("intensity", "font", "edge_style", "safe_area_debug", "background", "push_threshold", *RANGES):
+        for key in ("intensity", "font", "edge_style", "safe_area_debug", "background", "push_threshold",
+                    "camera_mode", "push_attack", "push_sustain", "push_decay", *RANGES):
             value = getattr(args, key)
             if value is not None:
                 setattr(layout.fx, key, value)
+        if args.camera_midi:
+            if args.camera_mode == "audio":
+                raise ValueError("--camera-midi 仅用于 Trigger 模式。")
+            from .midi import read_midi
+            layout.fx.midi_notes = read_midi(args.camera_midi)
+            layout.fx.midi_name = args.camera_midi.name
+            layout.fx.camera_mode = "trigger"
+        if args.midi_offset is not None:
+            layout.fx.midi_offset = args.midi_offset / 1000
         if args.background_image:
             if args.background and args.background != "image":
                 raise ValueError("--background-image 只可与图片背景一起使用。")

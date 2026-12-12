@@ -1,6 +1,8 @@
 *.bat text eol=crlf
 *.sh text eol=lf
 *.mp4 binary
+*.mp3 binary
+*.mid binary
 *.wav binary
 *.png binary
 *.ttf binary

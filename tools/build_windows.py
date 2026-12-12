@@ -25,10 +25,10 @@ EXE = PRODUCT + ".exe"
 VERSION = __version__.removesuffix(".0")
 DEFAULT = ROOT / "dist" / f"{PRODUCT} {VERSION}"
 TOOLS = ROOT / "tools"
-EXAMPLES = ("Supernova.wav", "Remix.json", "free.json", "DrumSketch.json")
+EXAMPLES = ("Camera.mid", "Remix.json", "free.json", "DrumSketch.json")
 SCREENSHOTS = (
     "gallery.png", "manual.png", "tempo.png", "studio4.png",
-    "preflight.png", "camera.png", "template-editor.png",
+    "preflight.png", "camera.png", "trigger.png", "template-editor.png",
 )
 VIDEO = "Freestyle.mp4"
 QUICKSTART = "快速上手.md"
@@ -42,6 +42,7 @@ def windows_guide() -> str:
         raise ValueError(f"请同步更新 docs/windows.md 的 Windows 使用说明，当前版本为 {VERSION}。")
     return (body.replace("](../examples/README.md)", f"](examples/{QUICKSTART})")
             .replace("](../examples/", "](examples/")
+            .replace("](../krystallized/assets/", "](app/krystallized/assets/")
             .replace("](images/", "](examples/")
             .replace("<!-- sample -->", f" · [观看 Freestyle 样片](examples/{VIDEO})"))
 
@@ -53,6 +54,7 @@ def write_guides(folder: Path) -> None:
         Path("README.md"): windows_guide(),
         Path("examples") / QUICKSTART: (
             quickstart.replace("](../docs/windows.md)", "](../README.md)")
+            .replace("](../krystallized/assets/", "](../app/krystallized/assets/")
             .replace("<!-- sample -->", f" · [播放 Freestyle 样片]({VIDEO})")
         ),
     }
@@ -82,6 +84,7 @@ def check_release(folder: Path) -> None:
     verify_launcher(folder / EXE, __version__)
     verify_runtime(folder / "runtime")
     for item in ("app/launch.py", "app/krystallized/studio.py", "README.md",
+                 "app/krystallized/assets/preview.npz",
                  "runtime/Qt-LGPL-3.txt", "runtime/FFmpeg-GPL-3.txt", "runtime/NOTICE.md"):
         if not (folder / item).is_file():
             raise FileNotFoundError(item)
@@ -114,11 +117,12 @@ def prepare_examples(folder: Path, sample_video: Path | None) -> None:
     if sample_video is not None:
         shutil.copyfile(sample_video, folder / VIDEO)
     else:
-        # Recreate the movie from its tracked audio, template and drum model.
+        from krystallized.demo import BPM, DRUMS, DRUM_OFFSET, FIRST_BEAT, MUSIC
         subprocess.run([
-            sys.executable, "-m", "krystallized", "export", folder / "Supernova.wav",
+            sys.executable, "-m", "krystallized", "export", MUSIC,
             folder / VIDEO, "--template", folder / "Remix.json",
-            "--separate-drums", "studio", "--bpm", "180", "--profile", "final",
+            "--drum-track", DRUMS, "--drum-offset", str(DRUM_OFFSET),
+            "--bpm", str(BPM), "--first-beat", str(FIRST_BEAT), "--profile", "final",
             "--audio", "aac",
         ], cwd=ROOT, check=True)
 
@@ -157,6 +161,8 @@ def build(output: Path, *, runtime: Path | None = None, launcher: Path | None = 
             shutil.copytree(runtime, stage / "runtime", ignore=IGNORE)
 
         shutil.copytree(ROOT / "krystallized", stage / "app/krystallized", ignore=IGNORE)
+        from krystallized.demo import write_demo_cache
+        write_demo_cache(stage / "app/krystallized/assets/preview.npz")
         shutil.copy2(TOOLS / "windows_app.py", stage / "app/launch.py")
         prepare_examples(stage / "examples", sample_video)
         write_guides(stage)

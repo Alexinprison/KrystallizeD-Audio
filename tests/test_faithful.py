@@ -19,7 +19,7 @@ class FaithfulTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.audio = _demo_features()
-        cls.track = Track("Supernova", "星际电台", None)
+        cls.track = Track("ToiletCard", "星际电台", None)
 
     def renderer(self, layout, size=(384,216)):
         return Renderer(self.audio, self.track, layout, size)
@@ -51,7 +51,7 @@ class FaithfulTests(unittest.TestCase):
     def test_intro_transition_song_and_outro(self):
         for theme in THEMES:
             for mode in MODES:
-                self.check_frames(theme_preset(theme, mode), (0, 1.54, 3.27, 6.05, 15.7, 5.33))
+                self.check_frames(theme_preset(theme, mode), (0, 1.54, 3.27, 6.05, self.audio.duration-.3, 5.33))
 
     def test_manual_layout_and_image(self):
         with tempfile.TemporaryDirectory() as tmp:
