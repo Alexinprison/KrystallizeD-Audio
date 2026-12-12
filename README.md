@@ -90,3 +90,9 @@ python -m krystallized
 ## 许可
 
 项目代码采用 [MIT 许可](LICENSE)。随附的[字体](krystallized/fonts/README.md)、[音频模型](krystallized/models/README.md)及[发行版第三方依赖](docs/development.md#构建-windows-便携目录)各自保留相应许可。示例音乐、独立鼓轨和封面不包含在代码许可内。
+
+### 旧版附带的鼓组分离模型可以转发吗？
+
+本项目的 MIT 许可不涵盖旧版附带的 HTDemucs FT 鼓组分离权重。由于[上游对权重许可的说明](https://github.com/adefossez/demucs#license)未明确授予再分发权，我们已撤下相关下载附件。自 4.3.2 起，发行包不再包含这份权重，程序也不会自动下载它。
+
+部分旧链接仍可能访问 Git LFS 中的历史副本。请勿在未获得授权的情况下转发该权重或包含它的旧版压缩包。分享软件时，请使用[最新发布页](https://github.com/Alexinprison/KrystallizeD-Audio/releases/latest)。
