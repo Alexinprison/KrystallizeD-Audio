@@ -1,8 +1,9 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 set "PYTHONUTF8=1"
-if exist "%~dp0runtime\python.exe" goto portable
-pushd "%~dp0" || exit /b 1
+for %%I in ("%~dp0..") do set "ROOT=%%~fI"
+if exist "%ROOT%\runtime\python.exe" goto portable
+pushd "%ROOT%" || exit /b 1
 set "ENV_PY=.venv\Scripts\python.exe"
 if exist "%ENV_PY%" goto check
 py -3 -c "import sys,tkinter; sys.exit(sys.version_info < (3,10))" >nul 2>&1
@@ -31,15 +32,15 @@ echo Installing KrystallizeD Audio dependencies...
 if errorlevel 1 goto fail
 :ready
 popd
-set "ENV_PY=%~dp0.venv\Scripts\python.exe"
+set "ENV_PY=%ROOT%\.venv\Scripts\python.exe"
 goto start
 :portable
-set "ENV_PY=%~dp0runtime\python.exe"
+set "ENV_PY=%ROOT%\runtime\python.exe"
 set "PYTHONHOME="
 set "PYTHONPATH="
 set "PYTHONNOUSERSITE=1"
 set "PYTHONDONTWRITEBYTECODE=1"
-for %%F in ("%~dp0runtime\Lib\site-packages\imageio_ffmpeg\binaries\ffmpeg*.exe") do if not defined KRYSTALLIZED_FFMPEG set "KRYSTALLIZED_FFMPEG=%%~fF"
+for %%F in ("%ROOT%\runtime\Lib\site-packages\imageio_ffmpeg\binaries\ffmpeg*.exe") do if not defined KRYSTALLIZED_FFMPEG set "KRYSTALLIZED_FFMPEG=%%~fF"
 :start
 if /i "%~1"=="--verify" goto verify
 "%ENV_PY%" "%~dp0launch.py" %*

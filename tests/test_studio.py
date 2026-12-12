@@ -137,7 +137,7 @@ class VisualTests(unittest.TestCase):
             self.assertFalse(dest.exists())
 
     def test_source_launcher_from_other_directory(self):
-        launcher = Path(__file__).resolve().parents[1] / "launch.py"
+        launcher = Path(__file__).resolve().parents[1] / "scripts" / "launch.py"
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder) / "音乐 Project"
             work.mkdir()

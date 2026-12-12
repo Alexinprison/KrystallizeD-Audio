@@ -1,7 +1,7 @@
 """Rebuild the editable Supernova examples entirely from standard layers.
 
 Run with the project Python. To render the animated mix, use
-python -m krystallized export examples/Supernova.wav examples/Freestyle.mp4 \
+python -m krystallized export examples/Supernova.wav build/Freestyle.mp4 \
     --template examples/Remix.json --separate-drums studio --bpm 180 \
     --profile final --audio aac --force
 """

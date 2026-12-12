@@ -6,6 +6,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -13,15 +15,17 @@ jobs:
         shell: cmd
         env:
           PY_PYTHON3: "3.12"
-        run: call verify.bat
+        run: call scripts\verify.bat
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y xvfb xauth fonts-noto-cjk
       - run: python -m pip install -r requirements.txt
-      - run: xvfb-run -a python verify.py
+      - run: xvfb-run -a python scripts/verify.py

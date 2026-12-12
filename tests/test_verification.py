@@ -4,7 +4,7 @@ import unittest
 import wave
 from pathlib import Path
 
-from verify import RATE, check_pcm, check_video
+from scripts.verify import RATE, check_pcm, check_video
 
 
 class VerificationTests(unittest.TestCase):

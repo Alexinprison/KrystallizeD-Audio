@@ -1,20 +1,37 @@
+# Python environments, caches and build metadata
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
-dist/
-build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local builds, verification records and private audio or video exports
+/build/
+/dist/
+/verification/
+*.log
 *.mp4
 *.wav
+!/examples/Supernova.wav
+!/examples/Afterglow.wav
+*.exe
+*.whl
+*.zip
+*.7z
 
-!examples/Afterglow.mp4
-!examples/Afterglow-AAC.mp4
-!examples/Afterglow.wav
+# Local configuration and editor state
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
 
-verification.log
-
-!examples/Supernova.mp4
-!examples/Supernova.wav
-!examples/Freestyle.mp4
-
-verification/
+# Local workspace instructions
+/AGENTS.md

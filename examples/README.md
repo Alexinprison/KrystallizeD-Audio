@@ -1,8 +1,8 @@
 # 用示例上手 KrystallizeD Audio
 
-[完整 Windows 使用说明](../README.md) · [播放 Freestyle 样片](Freestyle.mp4)
+[完整 Windows 使用说明](../docs/windows.md)<!-- sample -->
 
-回到上一级文件夹，双击 `KrystallizeD Audio.exe`，保留自带的《Supernova》。如果已经换歌，可以重新导入 [Supernova.wav](Supernova.wav)。
+打开编辑器，保留启动时的《Supernova》。如果已经换歌，可以重新导入 [Supernova.wav](Supernova.wav)。
 
 | 想试什么 | 选哪个文件 | 在哪里打开 |
 | --- | --- | --- |

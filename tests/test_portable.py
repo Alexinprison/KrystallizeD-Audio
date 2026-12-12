@@ -49,12 +49,13 @@ class PortableTests(unittest.TestCase):
 
     def test_markdown_refresh_checks_links_and_excludes_developer_notes(self):
         (self.root / "examples").mkdir()
-        (self.root / "examples" / "快速上手.md").write_text(
+        (self.root / "docs").mkdir()
+        (self.root / "examples" / "README.md").write_text(
             "[示例](Demo%20Track.wav)", encoding="utf-8")
         title = f"# {build_windows.PRODUCT} {build_windows.VERSION} 使用说明"
         guide = f"{title}\n\n双击 `{build_windows.EXE}`。\n"
-        (self.root / "README.md").write_text(
-            guide + "\n<!-- end-windows-guide -->\n开发说明", encoding="utf-8")
+        (self.root / "docs/windows.md").write_text(guide, encoding="utf-8")
+        (self.root / "README.md").write_text("开发说明", encoding="utf-8")
         (self.out / "examples").mkdir(parents=True)
         (self.out / build_windows.EXE).touch()
         dest = self.out / "README.md"
@@ -69,3 +70,32 @@ class PortableTests(unittest.TestCase):
             with patch.object(build_windows, "VERSION", "0"):
                 with self.assertRaises(ValueError):
                     build_windows.windows_guide()
+
+    def test_lfs_pointer_stops_build_before_compilation(self):
+        models = self.root / "krystallized/models"
+        models.mkdir(parents=True)
+        (models / "beat_this_small0.onnx").write_text(
+            "version https://git-lfs.github.com/spec/v1\n", encoding="utf-8")
+        with patch.object(build_windows, "ROOT", self.root), self.assertRaisesRegex(ValueError, "git lfs pull"):
+            build_windows.check_models()
+
+    def test_fresh_source_maps_docs_and_renders_the_sample(self):
+        examples = self.out / "examples"
+        self.out.mkdir()
+        with patch.object(build_windows.subprocess, "run") as run:
+            build_windows.prepare_examples(examples, None)
+            run.assert_called_once()
+            cmd = run.call_args.args[0]
+            self.assertIn(examples / "Freestyle.mp4", cmd)
+            self.assertIn(examples / "Remix.json", cmd)
+            self.assertTrue(run.call_args.kwargs["check"])
+        (examples / "Freestyle.mp4").touch()
+        build_windows.write_guides(self.out)
+        guide = (self.out / "README.md").read_text(encoding="utf-8")
+        start = (examples / "快速上手.md").read_text(encoding="utf-8")
+        self.assertIn("](examples/快速上手.md)", guide)
+        self.assertIn("](examples/Freestyle.mp4)", guide)
+        self.assertIn("](examples/camera.png)", guide)
+        self.assertIn("](../README.md)", start)
+        self.assertIn("](Freestyle.mp4)", start)
+        self.assertNotIn("<!-- sample -->", guide + start)

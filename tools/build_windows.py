@@ -9,6 +9,7 @@ import argparse
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote
@@ -24,27 +25,36 @@ EXE = PRODUCT + ".exe"
 VERSION = __version__.removesuffix(".0")
 DEFAULT = ROOT / "dist" / f"{PRODUCT} {VERSION}"
 TOOLS = ROOT / "tools"
-EXAMPLES = (
-    "快速上手.md", "Supernova.wav", "Freestyle.mp4", "Remix.json",
-    "free.json", "DrumSketch.json", "gallery.png", "manual.png",
-    "tempo.png", "studio4.png", "preflight.png", "camera.png", "template-editor.png",
+EXAMPLES = ("Supernova.wav", "Remix.json", "free.json", "DrumSketch.json")
+SCREENSHOTS = (
+    "gallery.png", "manual.png", "tempo.png", "studio4.png",
+    "preflight.png", "camera.png", "template-editor.png",
 )
+VIDEO = "Freestyle.mp4"
+QUICKSTART = "快速上手.md"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store")
 
 
 def windows_guide() -> str:
-    text, marker, _ = (ROOT / "README.md").read_text(encoding="utf-8").partition(
-        "<!-- end-windows-guide -->")
-    if not marker or not text.startswith(f"# {PRODUCT} {VERSION} ") or EXE not in text:
-        raise ValueError(f"请同步更新 README.md 的 Windows 使用说明，当前版本为 {VERSION}。")
-    return text.rstrip()+"\n"
+    """Map source links to the flat examples folder in the Windows distribution."""
+    body = (ROOT / "docs/windows.md").read_text(encoding="utf-8")
+    if not body.startswith(f"# {PRODUCT} {VERSION} ") or EXE not in body:
+        raise ValueError(f"请同步更新 docs/windows.md 的 Windows 使用说明，当前版本为 {VERSION}。")
+    return (body.replace("](../examples/README.md)", f"](examples/{QUICKSTART})")
+            .replace("](../examples/", "](examples/")
+            .replace("](images/", "](examples/")
+            .replace("<!-- sample -->", f" · [观看 Freestyle 样片](examples/{VIDEO})"))
 
 
 def write_guides(folder: Path) -> None:
     """Keep the release Markdown and example links in sync with the project."""
+    quickstart = (ROOT / "examples/README.md").read_text(encoding="utf-8")
     pages = {
         Path("README.md"): windows_guide(),
-        Path("examples/快速上手.md"): (ROOT / "examples/快速上手.md").read_text(encoding="utf-8"),
+        Path("examples") / QUICKSTART: (
+            quickstart.replace("](../docs/windows.md)", "](../README.md)")
+            .replace("<!-- sample -->", f" · [播放 Freestyle 样片]({VIDEO})")
+        ),
     }
     for relative, body in pages.items():
         for url in re.findall(r"\]\(([^)]+)\)", body):
@@ -81,13 +91,40 @@ def check_release(folder: Path) -> None:
                 copy = folder / "app" / src.relative_to(ROOT)
                 if copy.stat().st_size != src.stat().st_size:
                     raise ValueError(f"文件不完整 {copy}")
-    for name in EXAMPLES:
+    for name in (*EXAMPLES, *SCREENSHOTS, VIDEO, QUICKSTART):
         if not (folder / "examples" / name).is_file():
             raise FileNotFoundError(name)
 
 
+def check_models() -> None:
+    """Reject missing LFS objects before downloading a toolchain or rendering."""
+    folder = ROOT / "krystallized/models"
+    for name in ("beat_this_small0.onnx", "logmel.onnx", "htdemucs_ft_drums_fp16weights.onnx"):
+        path = folder / name
+        if not path.is_file() or path.stat().st_size < 1024:
+            raise ValueError(f"模型 {name} 缺失或只有指针。请在仓库根目录运行 git lfs pull。")
+
+
+def prepare_examples(folder: Path, sample_video: Path | None) -> None:
+    folder.mkdir()
+    for name in EXAMPLES:
+        shutil.copy2(ROOT / "examples" / name, folder / name)
+    for name in SCREENSHOTS:
+        shutil.copy2(ROOT / "docs/images" / name, folder / name)
+    if sample_video is not None:
+        shutil.copyfile(sample_video, folder / VIDEO)
+    else:
+        # Recreate the movie from its tracked audio, template and drum model.
+        subprocess.run([
+            sys.executable, "-m", "krystallized", "export", folder / "Supernova.wav",
+            folder / VIDEO, "--template", folder / "Remix.json",
+            "--separate-drums", "studio", "--bpm", "180", "--profile", "final",
+            "--audio", "aac",
+        ], cwd=ROOT, check=True)
+
+
 def build(output: Path, *, runtime: Path | None = None, launcher: Path | None = None,
-          readme_only: bool = False) -> Path:
+          sample_video: Path | None = None, readme_only: bool = False) -> Path:
     output = output.resolve()
     if readme_only:
         if not (output / EXE).is_file():
@@ -99,6 +136,11 @@ def build(output: Path, *, runtime: Path | None = None, launcher: Path | None = 
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise FileExistsError("发布目录已有文件，请选择新的目录以保留已有版本。")
     windows_guide()
+    check_models()
+    if sample_video is not None and (not sample_video.is_file()
+                                     or sample_video.suffix.lower() != ".mp4"
+                                     or not sample_video.stat().st_size):
+        raise ValueError("请为 --sample-video 指定已生成的 Freestyle MP4 文件。")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".build-", dir=output.parent) as work:
         stage = Path(work) / "portable"
@@ -116,10 +158,7 @@ def build(output: Path, *, runtime: Path | None = None, launcher: Path | None = 
 
         shutil.copytree(ROOT / "krystallized", stage / "app/krystallized", ignore=IGNORE)
         shutil.copy2(TOOLS / "windows_app.py", stage / "app/launch.py")
-        (stage / "examples").mkdir()
-        for name in EXAMPLES:
-            if not name.endswith(".md"):
-                shutil.copy2(ROOT / "examples" / name, stage / "examples" / name)
+        prepare_examples(stage / "examples", sample_video)
         write_guides(stage)
         check_release(stage)
         if output.exists():
@@ -133,6 +172,7 @@ def main():
     parser.add_argument("output", nargs="?", type=Path, default=DEFAULT, help="完整的程序目录")
     parser.add_argument("--runtime", type=Path, help="复用已经构建的 Windows 运行环境")
     parser.add_argument("--launcher", type=Path, help="复用同版本原生启动器")
+    parser.add_argument("--sample-video", type=Path, help="复用已有的 Freestyle.mp4，省去渲染时间")
     parser.add_argument("--readme-only", action="store_true", help="只同步 Markdown 使用说明")
     args = parser.parse_args()
     print(build(**vars(args)))

@@ -12,10 +12,12 @@ import unittest
 import wave
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
 from krystallized.demo import RATE, write_demo
 from krystallized.media import find_ffmpeg
-
-ROOT = Path(__file__).resolve().parent
 
 
 def cli(*args, timeout=120):
