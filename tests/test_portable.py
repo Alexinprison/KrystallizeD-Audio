@@ -1,8 +1,10 @@
 """Fast packaging checks without downloading a compiler or Windows runtime."""
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from tools import build_launcher, build_windows
 
@@ -78,6 +80,54 @@ class PortableTests(unittest.TestCase):
             "version https://git-lfs.github.com/spec/v1\n", encoding="utf-8")
         with patch.object(build_windows, "ROOT", self.root), self.assertRaisesRegex(ValueError, "tools/fetch_models"):
             build_windows.check_models()
+
+    def test_build_omits_local_models_and_renamed_copies(self):
+        package = self.root / "krystallized"
+        for folder in ("models", "assets", "fonts"):
+            (package / folder).mkdir(parents=True)
+        for name in build_windows.MODEL_FILES:
+            (package / "models" / name).touch()
+        for name in build_windows.ASSETS:
+            (package / "assets" / name).touch()
+        private = ["models/htdemucs_ft_drums_fp16weights.onnx", "models/renamed.bin",
+                   "models/personal.onnx.part", "assets/Drums.ONNX", "custom.onnx"]
+        for name in private:
+            (package / name).write_bytes(b"private model")
+        with patch.object(build_windows, "ROOT", self.root):
+            build_windows.copy_application(self.out)
+        out = self.out / "app/krystallized"
+        for name in private:
+            self.assertFalse((out / name).exists())
+            self.assertEqual((package / name).read_bytes(), b"private model")
+        self.assertEqual({p.name for p in (out / "models").iterdir()},
+                         {"beat_this_small0.onnx", "logmel.onnx", "beat-this-LICENSE.txt", "README.md"})
+
+    def test_zip_checks_models_including_unexpected_paths(self):
+        path = self.root / "release.zip"
+        top = f"{build_windows.PRODUCT} {build_windows.VERSION}/"
+        models = build_windows.MODEL_DIR
+        source = build_windows.ROOT / "krystallized/models"
+        # Keep this test runnable in a fresh checkout without any downloaded weights.
+        tiny = {name: name.encode() for name in build_windows.MODELS}
+        pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in tiny.items()}
+        files = {models + name: data for name, data in tiny.items()}
+        for name in ("README.md", "beat-this-LICENSE.txt"):
+            files[models + name] = (source / name).read_bytes()
+
+        def write(**changes):
+            with ZipFile(path, "w") as archive:
+                for name, data in {**files, **changes}.items():
+                    archive.writestr(top + name, data)
+
+        with patch.object(build_windows, "MODELS", pins):
+            write()
+            build_windows.check_zip(path)
+            for name in (models + "unlisted.dat", "runtime/user.ONNX", "examples/backup.onnx",
+                         models + "beat-this-LICENSE.txt", models + "logmel.onnx"):
+                with self.subTest(name=name):
+                    write(**{name: b"x" * len(files.get(name, b"private model"))})
+                    with self.assertRaises(ValueError):
+                        build_windows.check_zip(path)
 
     def test_fresh_source_maps_docs_and_renders_the_sample(self):
         from krystallized.demo import MUSIC, DRUMS

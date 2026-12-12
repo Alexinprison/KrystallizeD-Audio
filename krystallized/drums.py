@@ -17,7 +17,7 @@ import numpy as np
 from .media import _NO_WINDOW
 
 RATE = 44100
-_MODEL = Path(__file__).with_name("models") / "htdemucs_ft_drums_fp16weights.onnx"
+DRUM_MODEL_ENV = "KRYSTALLIZED_DRUM_MODEL"
 _SEGMENT = 343980
 _OVERLAP = _SEGMENT // 4
 _STRIDE = _SEGMENT - _OVERLAP
@@ -162,11 +162,22 @@ def _fast(decoder):
         pending = np.concatenate((pending[_BLOCK:], decoder.read(_BLOCK)))
 
 
-def _load_model():
+def drum_model_path(model_path=None) -> Path:
+    """Only an explicitly selected, user-supplied model can enable studio mode."""
+    model_path = model_path or os.environ.get(DRUM_MODEL_ENV)
+    if not model_path:
+        raise FileNotFoundError(
+            f"精细分离需自备有权使用的 ONNX 模型。请用 --drum-model 或 {DRUM_MODEL_ENV} "
+            "指定本地文件，或改用 --separate-drums fast。")
+    path = Path(model_path).expanduser()
+    if path.suffix.lower() != ".onnx" or not path.is_file():
+        raise FileNotFoundError(f"请指定可用的本地 .onnx 文件，或选择快速分离。当前路径为 {path}")
+    return path
+
+
+def _load_model(model_path):
     # Local HT-Demucs FT drum specialist. The graph contains the STFT, so
     # onnxruntime accepts raw stereo channels and returns four stereo stems.
-    if not _MODEL.is_file():
-        raise FileNotFoundError("缺少鼓组模型。请在源码目录运行 python tools/fetch_models.py，或选择快速分离。")
     try:
         import onnxruntime as ort
     except (ImportError, OSError) as exc:
@@ -180,16 +191,19 @@ def _load_model():
     options.intra_op_num_threads = min(6, os.cpu_count() or 1)
     options.inter_op_num_threads = 1
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    session = ort.InferenceSession(str(_MODEL), sess_options=options,
-                                   providers=["CPUExecutionProvider"])
+    try:
+        session = ort.InferenceSession(str(model_path), sess_options=options,
+                                       providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        raise ValueError("无法加载自备鼓组模型，请检查 ONNX 文件或改用快速分离。") from exc
     return session, ort.RunOptions()
 
 
-def _studio(decoder, cancel):
+def _studio(decoder, cancel, model_path):
     block = decoder.read(_SEGMENT)
     if not len(block):
         return
-    session, run = _load_model()
+    session, run = _load_model(model_path)
     _check(cancel)
     finished = threading.Event()
 
@@ -210,11 +224,14 @@ def _studio(decoder, cancel):
             mix = np.zeros((1,2,_SEGMENT), np.float32)
             mix[0,:,:len(block)] = block.T
             try:
-                drums = session.run(["stems"], {"mix":mix}, run)[0][0,0].T
-            except Exception:
+                stems = session.run(["stems"], {"mix":mix}, run)[0]
+            except Exception as exc:
                 _check(cancel)
-                raise
+                raise RuntimeError("精细分离失败。请使用兼容 HT-Demucs FT 鼓组的 ONNX 模型，或改用快速分离。") from exc
             _check(cancel)
+            if getattr(stems, "shape", None) != (1, 4, 2, _SEGMENT) or stems.dtype != np.float32:
+                raise ValueError("模型应输出 float32 的 stems [1, 4, 2, 343980]，第一轨为鼓组。")
+            drums = stems[0, 0].T
             if not np.isfinite(drums).all():
                 raise RuntimeError("鼓轨模型返回无效音频，请使用快速分离。")
             if previous is not None:
@@ -234,12 +251,16 @@ def _studio(decoder, cancel):
 
 
 def separate(source: Path, output: Path, ffmpeg: str, progress=lambda v: None,
-             cancel=None, method="fast") -> None:
+             cancel=None, method="fast", *, model_path=None) -> None:
     """Create a sample-aligned, stereo 44.1 kHz, signed 16-bit drums WAV."""
     if method not in ("fast", "studio"):
         raise ValueError("未知的鼓组分离模式。")
+    if method == "studio":
+        model_path = drum_model_path(model_path)
+        if Path(output).exists() and Path(output).samefile(model_path):
+            raise ValueError("鼓轨输出不能覆盖模型文件。")
     with _output(source, output, ffmpeg, progress, cancel) as (decoder, stream):
-        chunks = _fast(decoder) if method == "fast" else _studio(decoder, cancel)
+        chunks = _fast(decoder) if method == "fast" else _studio(decoder, cancel, model_path)
         progress(.01)
         _check(cancel)
         try:

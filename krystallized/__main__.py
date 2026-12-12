@@ -37,7 +37,8 @@ def _parser():
         p.add_argument("--beat-offset",type=float,help="全局节拍偏移毫秒，正值延后")
         group=p.add_mutually_exclusive_group()
         group.add_argument("--drum-track",type=Path,help="已有的独立鼓组音频")
-        group.add_argument("--separate-drums",choices=("fast","studio"),help="启用快速或精细鼓组分离")
+        group.add_argument("--separate-drums",choices=("fast","studio"),help="快速分离 fast 或自备模型精细分离 studio")
+        p.add_argument("--drum-model", type=Path, help="studio 使用的本地 ONNX 模型，也可设置 KRYSTALLIZED_DRUM_MODEL")
         p.add_argument("--drum-offset",type=float,help="鼓组音频独立偏移毫秒")
         p.add_argument("--profile", default="draft", choices=PROFILES, help="草稿 720p30 或正式 1080p60")
         p.add_argument("--seconds", type=float, help="仅处理开头 N 秒")
@@ -124,7 +125,8 @@ def _timing(song,args):
                 write_drums(settings.hits,song.analysis.duration,source,_report("生成手绘鼓轨"),None)
             elif args.separate_drums:
                 source=Path(folder)/"isolated.wav"
-                separate(song.path,source,song.ffmpeg,_report("分离鼓组"),method=args.separate_drums)
+                separate(song.path,source,song.ffmpeg,_report("分离鼓组"),
+                         method=args.separate_drums,model_path=args.drum_model)
             aligned=Path(folder)/"aligned.wav"
             prepare_stem(source,aligned,song.ffmpeg,song.analysis.duration,settings.drum_offset)
             stem=analyze_stem(aligned,song.ffmpeg,progress=_report("分析鼓轨"))
@@ -150,6 +152,11 @@ def _run(args):
         output.parent.mkdir(parents=True, exist_ok=True)
         write_demo(output)
     else:
+        if args.separate_drums == "studio":
+            from .drums import drum_model_path
+            args.drum_model = drum_model_path(args.drum_model)
+        elif args.drum_model is not None:
+            raise ValueError("--drum-model 仅用于 --separate-drums studio。")
         if args.command == "preview":
             if output.suffix.lower() != ".png" or not math.isfinite(args.at) or args.at < 0:
                 raise ValueError("预览需指定 .png 路径和非负时间点。")

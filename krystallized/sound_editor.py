@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt,QPoint
 from PySide6.QtWidgets import QFileDialog,QMenu,QMessageBox
 
 from .analysis import analyze_stem
-from .drums import separate,prepare_stem
+from .drums import DRUM_MODEL_ENV, separate, prepare_stem
 from .media import AUDIO_EXTENSIONS,find_ffmpeg
 from .preflight import Preflight,open_lazy
 from .project import Project
@@ -67,7 +67,7 @@ class SoundCommands:
             elif self.lazy:
                 self.notify("直接打开 · 可先排版或手填 BPM。在「鼓轨」里点击「现在分析」即可预览音乐动效。")
             elif mode=="drums":
-                self.process_drums(method="studio")
+                self.process_drums()
         load=open_lazy if mode=="direct" else Project.open
         self.task("读取曲目信息" if mode=="direct" else "音频预分析",
                   lambda cb:load(path,progress=cb,cancel=self.stop),ready)
@@ -145,9 +145,15 @@ class SoundCommands:
             self.process_drums(settings=settings,method="manual")
         dialog.deleteLater()
 
-    def process_drums(self,source=None,settings=None,method="studio",reuse=False,after="apply"):
+    def process_drums(self,source=None,settings=None,method="fast",reuse=False,after="apply"):
         if self.busy:
             return
+        model_path = None
+        if source is None and method == "studio" and not os.environ.get(DRUM_MODEL_ENV):
+            model_path, _ = QFileDialog.getOpenFileName(
+                self, "精细分离 · 请选择有权使用的本地鼓组模型", "", "HT-Demucs FT 鼓组模型 (*.onnx)")
+            if not model_path:
+                return
         if settings is None:
             offset=0. if self.drum_path is not None else self.beats.drum_offset
             settings=replace(self.beats,drums=True,drum_offset=offset)
@@ -178,7 +184,8 @@ class SoundCommands:
                     from .manual_drums import write_drums
                     write_drums(settings.hits,raw.duration,inp,lambda p:progress(.72*p),self.stop)
                 else:
-                    separate(song.path,inp,ffmpeg,lambda p:progress(.72*p),self.stop,method=method)
+                    separate(song.path,inp,ffmpeg,lambda p:progress(.72*p),self.stop,
+                             method=method,model_path=model_path)
             # Keep the original isolated track for repeat adjustments, so a
             # negative offset followed by a positive one does not lose samples.
             target=folder/"aligned.wav"
@@ -297,8 +304,8 @@ class SoundCommands:
         add("镜头推进曲线…", self.edit_camera)
         add("导入已有鼓轨…",self.import_drum_file)
         add("编辑手绘鼓组…" if self.manual_hits else "手绘鼓组…",self.edit_manual_drums)
-        add("精细分离鼓组  ·  本地模型",lambda:self.process_drums(method="studio"))
-        add("快速分离鼓组",lambda:self.process_drums(method="fast"))
+        add("快速分离鼓组",self.process_drums)
+        add("精细分离鼓组  ·  自备模型…",lambda:self.process_drums(method="studio"))
         if self.drum_path:
             menu.addSeparator()
             menu.addAction(self.drum_name[:36]).setEnabled(False)

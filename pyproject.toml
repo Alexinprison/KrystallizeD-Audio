@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "krystallized-audio"
-version = "4.3.1"
+version = "4.3.2"
 description = "Audio-reactive MP4 visualizer and desktop editor"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,6 +14,7 @@ dynamic = ["dependencies"]
 krystallized = "krystallized.__main__:main"
 
 [tool.setuptools]
+include-package-data = false
 packages = ["krystallized", "krystallized.fonts"]
 
 [tool.setuptools.dynamic]
@@ -22,4 +23,11 @@ dependencies = {file = ["requirements.txt"]}
 [tool.setuptools.package-data]
 "krystallized.fonts" = ["*.ttf", "*.txt", "README.md"]
 
-krystallized = ["assets/*", "models/*"]
+krystallized = [
+    "assets/Untitled.mp3", "assets/drum.mp3", "assets/app.ico",
+    "assets/logo.png", "assets/oracle.png", "assets/seraph.png",
+    "assets/prism-thumb.jpg", "assets/eclipse-thumb.jpg",
+    "assets/voltage-thumb.jpg", "assets/legacy-thumb.jpg",
+    "models/README.md", "models/beat-this-LICENSE.txt",
+    "models/beat_this_small0.onnx", "models/logmel.onnx",
+]

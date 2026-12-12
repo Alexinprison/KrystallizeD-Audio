@@ -201,9 +201,13 @@ class CustomPanelTests(unittest.TestCase):
         self.assertFalse(d.result())
         d.drum_offset.setText("-0.020")
         d.actions["separate"].click()
-        self.assertEqual((d.action, d.method), ("separate", "studio"))
+        self.assertEqual((d.action, d.method), ("separate", "fast"))
         self.assertTrue(d.settings.drums)
         self.assertEqual(d.settings.drum_offset, -20)
+        d = TempoDialog(self.host)
+        d.methods.select("studio")
+        d.actions["separate"].click()
+        self.assertEqual((d.action, d.method), ("separate", "studio"))
         self.host.drum_path, self.host.drum_name = Path("鼓轨.wav"), "鼓轨"
         for command in ("original", "listen", "export"):
             d = TempoDialog(self.host)

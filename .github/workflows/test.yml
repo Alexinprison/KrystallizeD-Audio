@@ -74,6 +74,7 @@ jobs:
         run: |
           python -m zipfile -c "$ARCHIVE" "$FOLDER"
           unzip -tq "$ARCHIVE"
+          python ../tools/build_windows.py --check-zip "$ARCHIVE"
           sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
       - name: Publish Windows x64 release
         working-directory: dist
@@ -87,9 +88,11 @@ jobs:
           2. 打开解压后的文件夹，双击 **KrystallizeD Audio.exe**。请保留同目录的 app、runtime 和 examples。
           3. 按空格试听示例曲，或把歌曲拖到程序图标上。完整操作见包内 README.md。
 
-          已包含 Python、FFmpeg、三份离线模型和示例，无需安装依赖。可用同名 .sha256 文件核对下载结果。
+          内置 Python、FFmpeg、Beat This! 离线节拍检测和示例。可用同名 .sha256 文件核对下载结果。升级时请解压到新目录，避免混入旧文件。
 
-          [源码运行说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md) · [单独下载模型](https://github.com/$GITHUB_REPOSITORY/releases/tag/models-v1)
+          鼓轨默认使用快速分离，支持导入独立鼓轨和手绘鼓点。选择精细分离时，请自备有权使用的兼容 ONNX 文件。发行包不含鼓组分离权重，程序也不会自动下载它。
+
+          [源码运行说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md) · [单独下载节拍模型](https://github.com/$GITHUB_REPOSITORY/releases/tag/models-v1)
           EOF
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "KrystallizeD Audio $VERSION" --notes-file notes.md "$ARCHIVE" "$ARCHIVE.sha256"

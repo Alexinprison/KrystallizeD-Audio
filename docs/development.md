@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [Windows 使用说明](windows.md) · [示例快速上手](../examples/README.md)
 
-以下命令都在仓库根目录运行。首次使用请按[项目首页](../README.md#怎样从源码运行)安装 Python 依赖，运行 `python tools/fetch_models.py` 下载并校验三个 [ONNX 模型](../krystallized/models/README.md)。重复运行只补齐缺失或校验失败的文件。可用 `python tools/fetch_models.py --check` 离线检查。
+以下命令都在仓库根目录运行。首次使用请按[项目首页](../README.md#怎样从源码运行)安装 Python 依赖，运行 `python tools/fetch_models.py` 下载并校验两个 [节拍检测文件](../krystallized/models/README.md)。重复运行只补齐缺失或校验失败的文件。可用 `python tools/fetch_models.py --check` 离线检查。
 
 ## 组件与经典场景
 
@@ -45,6 +45,7 @@
 
 ```powershell
 python -m pip install -r requirements.txt
+python tools/fetch_models.py
 python -m krystallized
 python -m krystallized preview krystallized/assets/Untitled.mp3 build/frame.png --template examples/free.json --at 6.05
 python -m krystallized export krystallized/assets/Untitled.mp3 build/remix.mp4 --template examples/Remix.json --drum-track krystallized/assets/drum.mp3 --drum-offset -1 --bpm 150 --first-beat 0.027 --profile final --audio aac
@@ -56,7 +57,7 @@ python -m krystallized export examples/Afterglow.wav build/custom.mp4 --template
 ```
 
 - `--template 文件.json` 可使用自由或经典布局。`--bpm 127.5 --first-beat 0.16` 指定速度和首拍秒数，变速时改用 `--tempo-map 节拍图.json`。用 `--beat-offset -25` 将重拍提前 25 毫秒。
-- `--drum-track Drums.wav` 导入鼓轨，`--separate-drums fast` 或 `--separate-drums studio` 分离鼓组。两者选其一。用 `--drum-offset 18` 让鼓轨延后 18 毫秒。使用包含手绘鼓点的节拍图时可直接重建鼓轨。指定其他鼓轨来源会覆盖手绘设置。
+- `--drum-track Drums.wav` 导入鼓轨，`--separate-drums fast` 在本机快速分离鼓组。两者选其一。用 `--drum-offset 18` 让鼓轨延后 18 毫秒。使用包含手绘鼓点的节拍图时可直接重建鼓轨。指定其他鼓轨来源会覆盖手绘设置。
 - `--push-threshold -24 --push 0.65` 将鼓轨镜头阈值设为 −24 dBFS、幅度设为 65%。自定义曲线可通过 `--template` 载入。启用鼓轨跟随后，三景自动混剪也沿用镜头推进曲线。
 - `--camera-midi examples/Camera.mid` 载入新 MIDI 并切到 Trigger。`--camera-mode trigger` 可直接使用模板内置的音符时间，`--camera-mode audio` 可切回鼓轨。若没有启用鼓轨，通用画布不做 Audio 推进，经典场景仍按原曲低频和节拍响应。
 - `--midi-offset -25` 把镜头触发时间提前 25 毫秒，范围 ±60,000 毫秒。MIDI 独立于歌曲的 `--bpm`、`--beat-offset` 和 `--drum-offset`。同时指定 `--drum-track` 和 `--camera-midi` 时，鼓轨仍可驱动各图层。
@@ -97,6 +98,19 @@ python -m krystallized export examples/Afterglow.wav build/custom.mp4 --template
 | `--grain-period` | 0.05 | 0.016–0.5，颗粒纹理更新间隔 |
 | `--shutter` | 0.022 | 0.001–0.08，运动模糊曝光时间 |
 
+## 怎样使用自备鼓组模型？
+
+导入时的「预分析并分离鼓组」使用快速分离，无需额外模型。命令行的 `preview` 和 `export` 也可指定 `--separate-drums fast`。如需精细模式，请自备来源可信且自己有权使用的兼容模型，放在项目目录外。将第二条命令中的路径换成自己的文件。
+
+```powershell
+python -m krystallized preview krystallized/assets/Untitled.mp3 build/fast.png --separate-drums fast --at 6.05
+python -m krystallized preview krystallized/assets/Untitled.mp3 build/studio.png --separate-drums studio --drum-model "D:\Models\drums.onnx" --at 6.05
+```
+
+精细模式优先使用 `--drum-model`，也可通过环境变量 `KRYSTALLIZED_DRUM_MODEL` 指定文件。未指定时，桌面端提示选择文件，命令行会提示补充路径。快速模式不会读取该变量。
+
+兼容模型应在图中完成短时傅里叶变换，使用 44.1 kHz 双声道音频。输入 `mix` 为 float32，形状为 `[1, 2, 343980]`。输出 `stems` 为 float32，形状为 `[1, 4, 2, 343980]`，第一轨为鼓组。
+
 ## 构建 Windows 便携目录
 
 在安装了项目依赖的 Python 3.12 环境中使用 pip 和 uv 构建。构建机需要网络获取 Windows 运行库和编译器。若未安装对应版本的 Zig，构建脚本会在项目的 `build/` 下临时安装。程序用户无需安装这些工具。
@@ -106,11 +120,11 @@ python tools/fetch_models.py
 python tools/build_windows.py
 ```
 
-默认产物在 `dist/KrystallizeD Audio 4.3.1/`，其中的启动器只负责调用当前目录的 `runtime/pythonw.exe`，参数直接传给 `app/launch.py`。在 Windows 或 Linux 上均可构建。若要指定输出位置，请给出新的文件夹路径。已存在的非空目录会保留。程序、模型与运行库都直接从发布文件夹加载。
+默认产物在 `dist/KrystallizeD Audio 4.3.2/`，其中的启动器只负责调用当前目录的 `runtime/pythonw.exe`，参数直接传给 `app/launch.py`。在 Windows 或 Linux 上均可构建。若要指定输出位置，请给出新的文件夹路径。已存在的非空目录会保留。程序、模型与运行库都直接从发布文件夹加载。
 
 构建时，脚本为 `krystallized/assets/` 中的原曲和鼓轨生成可校验的分析缓存，并用这两轨和 `examples/Remix.json` 自动渲染 `Freestyle.mp4`。已有对应的样片时，可以加 `--sample-video 文件路径` 直接复用。成片仅进入发布目录。
 
-构建脚本从 [Windows 使用说明](windows.md) 和[示例快速上手](../examples/README.md)生成两份便携版 Markdown，自动改写图片和样片链接。只更新文档可运行 `python tools/build_windows.py --readme-only "dist/KrystallizeD Audio 4.3.1"`。源码中的 `scripts/run.bat` 和 `scripts/verify.bat` 留给开发与自检使用。
+构建脚本从 [Windows 使用说明](windows.md) 和[示例快速上手](../examples/README.md)生成两份便携版 Markdown，自动改写图片和样片链接。只更新文档可运行 `python tools/build_windows.py --readme-only "dist/KrystallizeD Audio 4.3.2"`。源码中的 `scripts/run.bat` 和 `scripts/verify.bat` 留给开发与自检使用。
 
 程序使用 PySide6 / Qt、OpenCV、Pillow、NumPy、sounddevice、ONNX Runtime 与 imageio-ffmpeg。模型来源、校验值和授权见[离线模型说明](../krystallized/models/README.md)。相关许可随包附带，另见 [Qt LGPL](../tools/Qt-LGPL-3.txt)、[FFmpeg GPL](../tools/FFmpeg-GPL-3.txt) 及[字体授权](../krystallized/fonts/README.md)。可通过源代码重建并替换依赖。内置的两幅幻想插画由图像生成工具创作，示例曲目《ToiletCard》、配套鼓轨和内嵌封面由项目维护者提供，代码的 MIT 许可不涵盖这些媒体。
 
@@ -126,9 +140,11 @@ sudo apt-get install -y xvfb xauth fonts-noto-cjk libegl1 libgl1 libxkbcommon0 l
 xvfb-run -a python scripts/verify.py
 ```
 
-[GitHub Actions](../.github/workflows/test.yml) 在 Windows 和 Linux 上分别自检。发布前同步 `pyproject.toml`、`krystallized/__init__.py` 和各处 Markdown 的版本与下载链接。推送与程序版本一致的标签（如 `v4.3.1`）后，两端测试都通过才会构建便携文件夹，并将 ZIP 和对应的 SHA-256 文件上传到 GitHub Releases。普通分支和拉取请求仅执行自检。
+[GitHub Actions](../.github/workflows/test.yml) 在 Windows 和 Linux 上分别自检。发布前同步 `pyproject.toml`、`krystallized/__init__.py` 和各处 Markdown 的版本与下载链接。推送与程序版本一致的标签（如 `v4.3.2`）后，两端测试都通过才会构建便携文件夹，并将 ZIP 和对应的 SHA-256 文件上传到 GitHub Releases。普通分支和拉取请求仅执行自检。
 
-权重使用独立的 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 发布。模型更新时请新建模型版本，附上权重、校验清单和许可，更新 `tools/fetch_models.py` 的标签、文件大小和散列值及模型说明，保留旧版供历史版本下载。
+节拍检测文件使用独立的 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 发布。更新模型前需单独核对权重的再分发许可。当前仅提供 `beat_this_small0.onnx` 和 `logmel.onnx`，附带校验清单和许可。不要将自备模型提交到 Git、Git LFS 或 Release。
+
+构建时按清单复制资源。压缩后，工作流用 `python tools/build_windows.py --check-zip "dist/KrystallizeD-Audio-4.3.2-Windows-x64.zip"` 核对模型目录、文件路径、大小、SHA-256 和节拍模型许可，防止旧权重或其他自备模型混入便携版。
 
 ## 音轨与分析
 

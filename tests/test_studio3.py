@@ -15,6 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from krystallized.demo import MUSIC, DRUMS, write_demo
+from krystallized.drums import DRUM_MODEL_ENV
 from krystallized.effects import RANGES, THEMES
 from krystallized.templates import builtin
 from krystallized.layout import load_layout
@@ -192,6 +193,26 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(s.right.isHidden())
         s.escape()
         self.assertFalse(s.right.isHidden())
+
+    def test_preflight_uses_fast_and_cancelling_local_model_preserves_drums(self):
+        s = self.s
+        audio = self.folder / "快速分离.wav"
+        write_demo(audio, .75)
+        with patch.dict(os.environ, {DRUM_MODEL_ENV: ""}), \
+                patch.object(QFileDialog, "getOpenFileName", return_value=("", "")) as choose, \
+                patch("krystallized.drums._load_model") as load:
+            s.load_audio(audio, mode="drums")
+            self.wait_for(lambda: not s.busy)
+            self.assertTrue(s.beats.drums)
+            self.assertEqual(s.drum_name, "快速分离")
+            self.assertTrue(s.drum_path.is_file())
+            choose.assert_not_called()
+            original = s.drum_path
+            s.process_drums(method="studio")
+            choose.assert_called_once()
+            self.assertFalse(s.busy)
+            self.assertEqual(s.drum_path, original)
+            load.assert_not_called()
 
     def test_audio_drop_export_and_cancel(self):
         s = self.s

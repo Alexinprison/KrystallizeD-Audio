@@ -202,7 +202,7 @@ class TempoDialog(QDialog):
         super().__init__(host)
         self.host = host
         self.action = "apply"
-        self.method = "studio"
+        self.method = "fast"
         self.settings = host.beats
         self.rows = []
         self.mode = host.beats.mode
@@ -312,8 +312,8 @@ class TempoDialog(QDialog):
         box.addWidget(self.hint)
         self.actions = {}
         tray = row(gap=8)
-        self.methods = Choice({"studio":"精细分离", "fast":"快速分离"}, self._method)
-        self.methods.setToolTip("导入已有鼓轨时无需分离")
+        self.methods = Choice({"fast":"快速分离", "studio":"精细分离（自备）"}, self._method)
+        self.methods.setToolTip("快速分离无需鼓组模型。精细分离需自备有权使用的本地 ONNX 模型。")
         tray.addWidget(self.methods, 1)
         for key, text, glyph in [("separate", "重新分离" if ready else "分离鼓组", "wave"),
                                  ("import", "导入已有鼓轨", "import")]:

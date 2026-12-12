@@ -1,4 +1,4 @@
-"""Fetch and verify the pinned ONNX weights before running from source."""
+"""Fetch and verify only the redistributable Beat This! ONNX files."""
 from __future__ import annotations
 
 import argparse
@@ -21,8 +21,6 @@ MODELS = {
         10_555_642, "53fda6e96afae7f44d898fa5f020272eda967a92839306bf7a3d0898fb8a0d9a"),
     "logmel.onnx": (
         4_468_830, "f5afa499f5a42b05ea89a214561170cd4b76f92d67d3227f7c9833e8d79bbb43"),
-    "htdemucs_ft_drums_fp16weights.onnx": (
-        165_612_636, "047764dff888cfb87da917013377d4ec7a134f7419cbe486d9c339aa17975ddd"),
 }
 BLOCK = 1024 * 1024
 ATTEMPTS = 3
@@ -96,7 +94,7 @@ def fetch_models(folder: Path = MODEL_DIR) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="从 GitHub Releases 下载并校验离线模型。")
+    parser = argparse.ArgumentParser(description="从 GitHub Releases 下载并校验节拍检测模型。")
     parser.add_argument("--check", action="store_true", help="仅核对本地文件，不联网。")
     args = parser.parse_args()
     try:

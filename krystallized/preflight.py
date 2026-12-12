@@ -69,7 +69,7 @@ def open_lazy(path, progress=lambda _: None, cancel=None) -> Project:
 
 _MODES = {
     "analyze": ("预分析音频", "提取节拍、波形和频谱，可直接预览音乐动效。", "wave", ACCENT),
-    "drums": ("预分析并分离鼓组", "内置精细模型离线处理，耗时和内存占用较高。", "spectrum", "#baabff"),
+    "drums": ("预分析并分离鼓组", "在本机快速分离鼓组，用鼓轨驱动画面。", "spectrum", "#baabff"),
     "direct": ("直接打开", "只读时长、标签和封面。导出时再分析。", "layers", "#7acaff"),
 }
 
@@ -151,7 +151,7 @@ class Preflight(QDialog):
             self.group.addButton(choice)
             choice.toggled.connect(lambda checked, option=key: self._choose(option) if checked else None)
             content.addWidget(choice)
-        tip = label("可以先手填 BPM 排版，也可预分析后在「鼓轨」菜单选择快速分离。", MUTED, 12)
+        tip = label("可以先手填 BPM 排版，也可在「鼓轨」菜单导入已有鼓轨或手绘鼓点。", MUTED, 12)
         tip.setWordWrap(True)
         content.addWidget(tip)
         content.addSpacing(3)

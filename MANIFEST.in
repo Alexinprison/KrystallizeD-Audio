@@ -4,7 +4,6 @@ recursive-include examples *.md *.json *.wav *.mid
 recursive-include scripts *.py *.bat *.sh
 recursive-include tests test_*.py
 recursive-include tools *.py *.txt *.c *.rc
-recursive-include krystallized/fonts *.ttf *.txt *.md
-recursive-include krystallized/assets *
-recursive-include krystallized/models *.onnx *.txt *.md
+# Setuptools adds the application resources listed in pyproject.toml.
+# Never recursively include local models or binary assets.
 global-exclude __pycache__ *.py[cod]

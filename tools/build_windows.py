@@ -6,6 +6,7 @@ audio models and other resources remain regular files next to it.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import shutil
@@ -13,13 +14,14 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
 from krystallized import __version__
-from tools.fetch_models import check_models as verify_models
+from tools.fetch_models import MODELS, check_models as verify_models
 
 PRODUCT = "KrystallizeD Audio"
 EXE = PRODUCT + ".exe"
@@ -33,7 +35,62 @@ SCREENSHOTS = (
 )
 VIDEO = "Freestyle.mp4"
 QUICKSTART = "快速上手.md"
+ASSETS = (
+    "Untitled.mp3", "drum.mp3", "app.ico", "logo.png", "oracle.png", "seraph.png",
+    "prism-thumb.jpg", "eclipse-thumb.jpg", "voltage-thumb.jpg", "legacy-thumb.jpg",
+)
+MODEL_DIR = "app/krystallized/models/"
+MODEL_FILES = (*MODELS, "README.md", "beat-this-LICENSE.txt")
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store", "*.onnx.*.part")
+
+
+def app_files():
+    """Allow only application modules and known assets, even in a used checkout."""
+    package = ROOT / "krystallized"
+    yield from package.glob("*.py")
+    for pattern in ("*.ttf", "*-OFL.txt", "README.md"):
+        yield from (package / "fonts").glob(pattern)
+    for name in ASSETS:
+        yield package / "assets" / name
+    for name in MODEL_FILES:
+        yield package / "models" / name
+
+
+def copy_application(folder: Path) -> None:
+    for src in app_files():
+        target = folder / "app" / src.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target)
+
+
+def check_model_paths(paths) -> None:
+    """Reject stray ONNX files anywhere and all extra files in the model folder."""
+    found = [p for p in paths if p.lower().startswith(MODEL_DIR) or p.lower().endswith(".onnx")]
+    expected = [MODEL_DIR + name for name in MODEL_FILES]
+    if sorted(found) != sorted(expected):
+        raise ValueError(f"发行包模型清单不符，可能包含额外模型或缺少许可文件。实际文件为 {found}")
+
+
+def check_zip(path: Path) -> None:
+    """Check the final upload independently of the staging directory."""
+    prefix = f"{PRODUCT} {VERSION}/"
+    with ZipFile(path) as archive:
+        paths = []
+        for entry in archive.infolist():
+            name = entry.filename
+            if not name.startswith(prefix) or "\\" in name or ".." in name.split("/"):
+                raise ValueError(f"ZIP 路径不正确 {name}")
+            if not entry.is_dir():
+                paths.append(name[len(prefix):])
+        check_model_paths(paths)
+        for name, (size, digest) in MODELS.items():
+            entry = archive.getinfo(prefix + MODEL_DIR + name)
+            if entry.file_size != size or hashlib.sha256(archive.read(entry)).hexdigest() != digest:
+                raise ValueError(f"ZIP 中的模型校验失败 {name}")
+        license_file = "beat-this-LICENSE.txt"
+        license_text = (ROOT / "krystallized/models" / license_file).read_text(encoding="utf-8")
+        if archive.read(prefix + MODEL_DIR + license_file).decode().splitlines() != license_text.splitlines():
+            raise ValueError("ZIP 中的节拍模型许可文件不完整。")
 
 
 def windows_guide() -> str:
@@ -84,18 +141,17 @@ def check_release(folder: Path) -> None:
     from tools.portable_runtime import verify_runtime
     verify_launcher(folder / EXE, __version__)
     verify_runtime(folder / "runtime")
+    check_model_paths(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
     verify_models(folder / "app/krystallized/models")
     for item in ("app/launch.py", "app/krystallized/studio.py", "README.md",
                  "app/krystallized/assets/preview.npz",
                  "runtime/Qt-LGPL-3.txt", "runtime/FFmpeg-GPL-3.txt", "runtime/NOTICE.md"):
         if not (folder / item).is_file():
             raise FileNotFoundError(item)
-    for asset in ("assets", "models", "fonts"):
-        for src in (ROOT / "krystallized" / asset).rglob("*"):
-            if src.is_file() and "__pycache__" not in src.parts and not src.match("*.onnx.*.part"):
-                copy = folder / "app" / src.relative_to(ROOT)
-                if copy.stat().st_size != src.stat().st_size:
-                    raise ValueError(f"文件不完整 {copy}")
+    for src in app_files():
+        copy = folder / "app" / src.relative_to(ROOT)
+        if copy.stat().st_size != src.stat().st_size:
+            raise ValueError(f"文件不完整 {copy}")
     for name in (*EXAMPLES, *SCREENSHOTS, VIDEO, QUICKSTART):
         if not (folder / "examples" / name).is_file():
             raise FileNotFoundError(name)
@@ -158,7 +214,7 @@ def build(output: Path, *, runtime: Path | None = None, launcher: Path | None = 
         else:
             shutil.copytree(runtime, stage / "runtime", ignore=IGNORE)
 
-        shutil.copytree(ROOT / "krystallized", stage / "app/krystallized", ignore=IGNORE)
+        copy_application(stage)
         from krystallized.demo import write_demo_cache
         write_demo_cache(stage / "app/krystallized/assets/preview.npz")
         shutil.copy2(TOOLS / "windows_app.py", stage / "app/launch.py")
@@ -178,7 +234,13 @@ def main():
     parser.add_argument("--launcher", type=Path, help="复用同版本原生启动器")
     parser.add_argument("--sample-video", type=Path, help="复用已有的 Freestyle.mp4，省去渲染时间")
     parser.add_argument("--readme-only", action="store_true", help="只同步 Markdown 使用说明")
+    parser.add_argument("--check-zip", type=Path, help="只核对发布 ZIP 中的模型及授权清单")
     args = parser.parse_args()
+    archive = vars(args).pop("check_zip")
+    if archive is not None:
+        check_zip(archive)
+        print(f"ZIP 节拍模型及许可校验通过。{archive}")
+        return
     print(build(**vars(args)))
 
 

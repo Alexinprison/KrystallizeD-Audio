@@ -1,14 +1,16 @@
 """Sample alignment, separation quality and cancellation of drum processing."""
+import os
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import wave
 
 import numpy as np
 
 from krystallized import drums
+from krystallized.__main__ import _parser, _run
 from krystallized.media import find_ffmpeg
 
 
@@ -81,10 +83,52 @@ class DrumTests(unittest.TestCase):
         n = drums._SEGMENT + drums._STRIDE + 13
         sample = np.random.default_rng(3842).integers(-31769,29342,(n,2),dtype=np.int16)
         self.write(sample)
-        with patch.object(drums,"_load_model",return_value=(Model(),None)):
+        model = self.root / "鼓组模型.onnx"
+        model.touch()
+        with patch.dict(os.environ, {drums.DRUM_MODEL_ENV: str(model)}), \
+                patch.object(drums,"_load_model",return_value=(Model(),None)) as load:
             drums.separate(self.source,self.output,self.ffmpeg,method="studio")
+        load.assert_called_once_with(model)
         self.assertEqual(draws,[(["stems"],(1,2,343980))]*3)
         np.testing.assert_array_equal(self.read(),sample)
+
+    def test_studio_requires_explicit_model_and_fast_ignores_it(self):
+        self.write(np.zeros((1024, 2)))
+        with patch.dict(os.environ, {drums.DRUM_MODEL_ENV: ""}), \
+                patch.object(drums, "_load_model") as load:
+            with self.assertRaisesRegex(FileNotFoundError, drums.DRUM_MODEL_ENV):
+                drums.separate(self.source, self.output, self.ffmpeg, method="studio")
+            self.assertFalse(self.output.exists())
+            os.environ[drums.DRUM_MODEL_ENV] = str(self.root / "missing.onnx")
+            drums.separate(self.source, self.output, self.ffmpeg)
+            self.assertEqual(self.read().shape, (1024, 2))
+            load.assert_not_called()
+
+    def test_cli_validates_model_before_audio_analysis(self):
+        parser = _parser()
+        cmd = ["preview", str(self.source), str(self.root / "frame.png")]
+        model = self.root / "自备.onnx"
+        model.touch()
+        with patch.dict(os.environ, {drums.DRUM_MODEL_ENV: ""}):
+            with self.assertRaisesRegex(FileNotFoundError, "--drum-model"):
+                _run(parser.parse_args(cmd + ["--separate-drums", "studio"]))
+            with self.assertRaisesRegex(ValueError, "studio"):
+                _run(parser.parse_args(cmd + ["--separate-drums", "fast", "--drum-model", str(model)]))
+
+    def test_incompatible_local_model_never_replaces_existing_output(self):
+        self.write(np.zeros((1024, 2)))
+        self.output.parent.mkdir()
+        self.output.write_bytes(b"old")
+        model = self.root / "user.onnx"
+        model.touch()
+        session = Mock()
+        session.run.return_value = [np.zeros((1, 1, 2, 10), np.float32)]
+        with patch.dict(os.environ, {drums.DRUM_MODEL_ENV: str(self.root / "other.onnx")}), \
+                patch.object(drums, "_load_model", return_value=(session, None)) as load:
+            with self.assertRaisesRegex(ValueError, "stems"):
+                drums.separate(self.source, self.output, self.ffmpeg, method="studio", model_path=model)
+            load.assert_called_once_with(model)
+        self.assertEqual(self.output.read_bytes(), b"old")
 
     def test_import_delays_trims_and_pads_in_samples(self):
         n = 3*drums.RATE

@@ -15,6 +15,11 @@ def signature(data):
     return len(data), hashlib.sha256(data).hexdigest()
 
 
+class PublishedModelsTests(unittest.TestCase):
+    def test_only_beat_detection_models_are_distributed(self):
+        self.assertEqual(set(models.MODELS), {"beat_this_small0.onnx", "logmel.onnx"})
+
+
 class FetchModelsTests(unittest.TestCase):
     def setUp(self):
         build = Path(__file__).resolve().parents[1] / "build"
@@ -56,6 +61,8 @@ class FetchModelsTests(unittest.TestCase):
 
     def test_downloads_only_missing_or_invalid_files_then_reuses_them(self):
         self.folder.mkdir()
+        private = self.folder / "user.onnx"
+        private.write_bytes(b"user data")
         ready = self.folder / "cached.onnx"
         ready.write_bytes(b"ready")
         models.MODELS[ready.name] = signature(b"ready")
@@ -70,6 +77,7 @@ class FetchModelsTests(unittest.TestCase):
         self.assertEqual(self.open.call_count, 2)
         self.open.assert_called_with(f"{models.BASE_URL}/{self.path.name}", timeout=60)
         models.check_models(self.folder)
+        self.assertEqual(private.read_bytes(), b"user data")
 
     def test_bad_responses_never_replace_the_existing_file(self):
         self.folder.mkdir()

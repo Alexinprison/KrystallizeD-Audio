@@ -2,17 +2,17 @@
 
 一款在本地运行的音乐可视化编辑器。导入歌曲后，可以让频谱、封面、文字和光效随音乐变化，再把画面和原曲一起导出为 MP4。
 
-[**下载 Windows x64 便携版 4.3.1**](https://github.com/Alexinprison/KrystallizeD-Audio/releases/download/v4.3.1/KrystallizeD-Audio-4.3.1-Windows-x64.zip) · [Windows 使用说明](docs/windows.md) · [示例快速上手](examples/README.md) · [命令行与构建](docs/development.md)
+[**下载 Windows x64 便携版 4.3.2**](https://github.com/Alexinprison/KrystallizeD-Audio/releases/download/v4.3.2/KrystallizeD-Audio-4.3.2-Windows-x64.zip) · [Windows 使用说明](docs/windows.md) · [示例快速上手](examples/README.md) · [命令行与构建](docs/development.md)
 
 ![KrystallizeD Audio 4.3 工作区](docs/images/studio4.png)
 
 ## Windows 上怎么下载和启动？
 
-1. 在 [v4.3.1 发布页](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/v4.3.1)下载 `KrystallizeD-Audio-4.3.1-Windows-x64.zip`。GitHub 自动生成的 `Source code` 仅供开发使用。
-2. 右键选择「全部解压」，打开 `KrystallizeD Audio 4.3.1` 文件夹，双击 `KrystallizeD Audio.exe`。
-3. 移动或分享时，请保留旁边的 `app`、`runtime` 和 `examples` 文件夹。包内已有三份模型，可离线运行，无需安装 Python 或运行 BAT。
+1. 在 [v4.3.2 发布页](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/v4.3.2) 下载 `KrystallizeD-Audio-4.3.2-Windows-x64.zip`。GitHub 自动生成的 `Source code` 仅供开发使用。
+2. 右键选择「全部解压」，打开 `KrystallizeD Audio 4.3.2` 文件夹，双击 `KrystallizeD Audio.exe`。
+3. 移动或分享时，请保留旁边的 `app`、`runtime` 和 `examples` 文件夹。包内已有节拍检测所需的两个文件，可离线运行，无需安装 Python 或运行 BAT。
 
-**4.3.1 更新** 修复了 Windows 临时目录使用短路径时模板图片可能失效的问题。现在可以将模板和同目录的图片一起移到新位置。源码所需的模型可从 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 单独下载。
+**从旧版升级时，请解压到新文件夹，避免带入旧文件。** 4.3.2 保留离线节拍检测，鼓轨默认使用快速分离。由于鼓组分离权重的再分发授权尚未确认，已撤下 4.3.1 的 Windows 包和独立的鼓组模型附件。旧源码用户请先更新到 4.3.2 或更高版本。
 
 ## 第一次打开可以试什么？
 
@@ -24,6 +24,12 @@
 | 棱镜 | 电弧 | 月蚀 |
 | --- | --- | --- |
 | ![棱镜](docs/images/prism.png) | ![电弧](docs/images/voltage.png) | ![月蚀](docs/images/eclipse.png) |
+
+## 分离鼓轨还要下载模型吗？
+
+**快速分离无需额外下载。** 导入歌曲时选「预分析并分离鼓组」，或按 `Ctrl+M` 选「快速分离鼓组」。如果人声或旋律也带动了画面，可以改用「导入已有鼓轨」或「手绘鼓组」。
+
+需要精细分离时，按 `Ctrl+M` 选「精细分离鼓组 · 自备模型…」，选择自己有权使用且来源可信的兼容 ONNX 文件。程序不会自动下载鼓组权重。文件要求和命令行用法见[开发说明](docs/development.md#怎样使用自备鼓组模型)。
 
 ## 镜头怎么跟鼓点或 MIDI 推进？
 
@@ -43,7 +49,7 @@ git clone https://github.com/Alexinprison/KrystallizeD-Audio.git
 cd KrystallizeD-Audio
 ```
 
-在 Windows 中运行 `scripts\run.bat`，在 Linux 或 macOS 中运行 `./scripts/run.sh`。脚本会在项目目录创建虚拟环境、安装依赖并从 GitHub Releases 下载缺少的模型。已有虚拟环境时，也可以直接运行以下命令。
+在 Windows 中运行 `scripts\run.bat`，在 Linux 或 macOS 中运行 `./scripts/run.sh`。脚本会在项目目录创建虚拟环境、安装依赖并从 GitHub Releases 下载缺少的节拍文件。已有虚拟环境时，也可以直接运行以下命令。
 
 ```sh
 python -m pip install -r requirements.txt
@@ -53,7 +59,7 @@ python -m krystallized
 
 ### 怎样离线准备模型？
 
-在联网设备上下载 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 的三个 `.onnx` 文件，按原名放入 `krystallized/models/`，运行 `python tools/fetch_models.py --check` 离线核对 [SHA-256](krystallized/models/README.md)。启动脚本会复用校验通过的文件。音频分析和鼓组分离均在本机完成。
+在联网设备上下载 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 的 `beat_this_small0.onnx` 和 `logmel.onnx`，按原名放入 `krystallized/models/`，运行 `python tools/fetch_models.py --check` 离线核对 [SHA-256](krystallized/models/README.md)。启动脚本会复用校验通过的文件。音频分析和鼓组分离均在本机完成。
 
 ## 仓库里有什么？
 
