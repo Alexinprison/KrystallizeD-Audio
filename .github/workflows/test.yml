@@ -1,0 +1,27 @@
+name: Desktop and MP4
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify through the Windows launcher
+        shell: cmd
+        env:
+          PY_PYTHON3: "3.12"
+        run: call verify.bat
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth fonts-noto-cjk
+      - run: python -m pip install -r requirements.txt
+      - run: xvfb-run -a python verify.py

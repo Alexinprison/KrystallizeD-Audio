@@ -1,0 +1,7 @@
+numpy>=1.26,<3
+Pillow>=10.2,<13
+imageio-ffmpeg>=0.6.0,<1
+sounddevice>=0.4.7,<1
+opencv-python-headless>=4.10,<5
+PySide6-Essentials>=6.8,<6.12
+onnxruntime>=1.23,<2

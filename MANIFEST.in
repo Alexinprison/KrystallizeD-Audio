@@ -1,0 +1,7 @@
+include AGENTS.md README.md launch.py run.bat run.sh verify.bat verify.py
+recursive-include examples *.md *.json *.png *.wav *.mp4
+recursive-include tests test_*.py
+recursive-include tools *.py *.txt *.c *.rc
+recursive-include krystallized/fonts *
+recursive-include krystallized/assets *
+recursive-include krystallized/models *

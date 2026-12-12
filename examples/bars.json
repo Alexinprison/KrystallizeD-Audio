@@ -1,0 +1,109 @@
+{
+  "version": 2,
+  "layers": {
+    "background": {
+      "x": 0.5,
+      "y": 0.5,
+      "scale": 1.0,
+      "visible": true
+    },
+    "glow": {
+      "x": 0.26796875,
+      "y": 0.42777777777777776,
+      "scale": 1.0,
+      "visible": true
+    },
+    "grid": {
+      "x": 0.5,
+      "y": 0.5,
+      "scale": 1.0,
+      "visible": true
+    },
+    "particles": {
+      "x": 0.5,
+      "y": 0.5,
+      "scale": 1.0,
+      "visible": true
+    },
+    "cover": {
+      "x": 0.234375,
+      "y": 0.4527777777777778,
+      "scale": 1.0,
+      "visible": true
+    },
+    "spectrum": {
+      "x": 0.6828125,
+      "y": 0.6069444444444444,
+      "scale": 1.0,
+      "visible": true
+    },
+    "wave": {
+      "x": 0.6828125,
+      "y": 0.37777777777777777,
+      "scale": 1.0,
+      "visible": true
+    },
+    "title": {
+      "x": 0.6828125,
+      "y": 0.14444444444444443,
+      "scale": 1.0,
+      "visible": true
+    },
+    "artist": {
+      "x": 0.6828125,
+      "y": 0.23472222222222222,
+      "scale": 1.0,
+      "visible": true
+    },
+    "progress": {
+      "x": 0.5,
+      "y": 0.9125,
+      "scale": 1.0,
+      "visible": true
+    }
+  },
+  "mode": "bars",
+  "palette": "dusk",
+  "response": 1.0,
+  "fx": {
+    "intensity": "medium",
+    "align": "left",
+    "font": "modern",
+    "edge_style": "outline",
+    "background": "gradient",
+    "image": "",
+    "safe_area_debug": false,
+    "drift": 0.6,
+    "lights": 0.72,
+    "vignette": 0.62,
+    "grid": 0.48,
+    "particles": 0.6,
+    "shake": 0.48,
+    "push": 0.58,
+    "bloom": 0.38,
+    "grain": 0.0,
+    "blur": 0.0,
+    "hue": 0.38,
+    "flash": 0.28,
+    "cover_motion": 0.54,
+    "bass_scale": 0.68,
+    "peaks": 0.74,
+    "trails": 0.52,
+    "text_rise": 0.75,
+    "text_scale": 0.72,
+    "text_edge": 0.46,
+    "text_gradient": 0.72,
+    "text_glow": 0.55,
+    "tracking": 0.5,
+    "intro": 1.2,
+    "outro": 1.75,
+    "typewriter": 0.0,
+    "decay": 0.34,
+    "hold": 0.24,
+    "trail_time": 0.18,
+    "drift_period": 24.0,
+    "shake_period": 0.16,
+    "grain_period": 0.05,
+    "shutter": 0.022
+  }
+}

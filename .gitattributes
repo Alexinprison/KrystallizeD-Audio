@@ -1,0 +1,7 @@
+*.bat text eol=crlf
+*.sh text eol=lf
+*.mp4 binary
+*.wav binary
+*.png binary
+*.ttf binary
+*.onnx filter=lfs diff=lfs merge=lfs -text
