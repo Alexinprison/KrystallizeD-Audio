@@ -90,7 +90,7 @@ jobs:
 
           内置 Python、FFmpeg、Beat This! 离线节拍检测和示例。可用同名 .sha256 文件核对下载结果。升级时请解压到新目录，避免混入旧文件。
 
-          鼓轨默认使用快速分离，支持导入独立鼓轨和手绘鼓点。选择精细分离时，请自备有权使用的兼容 ONNX 文件。发行包不含鼓组分离权重，程序也不会自动下载它。
+          5.0 导入歌曲后自动预分析。独立鼓轨可从「鼓轨」菜单手动导入，绘制鼓点请打开 MIDI 触发编辑器。发行包仅附带节拍检测模型。
 
           [源码运行说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md) · [单独下载节拍模型](https://github.com/$GITHUB_REPOSITORY/releases/tag/models-v1)
           EOF

@@ -1,4 +1,4 @@
-"""Smoke-test actual 3.0 concert scenes, including phrase and clipping boundaries."""
+"""Smoke-test concert scenes, including phrase and clipping boundaries."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,7 +13,7 @@ from krystallized.media import Track
 from krystallized.render import Renderer
 
 EXAMPLES = Path(__file__).resolve().parents[1]/"examples"
-THEMES = ("prism", "voltage", "eclipse")
+THEMES = ("prism", "voltage", "eclipse", "sugar", "noir")
 
 
 class ConcertTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class ConcertTests(unittest.TestCase):
             np.testing.assert_array_equal(impact, np.asarray(r.frame(6.05)))
             rendered.append(impact)
         self.assertIsNone(self.track.cover)
-        self.assertEqual(len(set(a.tobytes() for a in rendered)),3)
+        self.assertEqual(len(set(a.tobytes() for a in rendered)),len(THEMES))
 
     def test_cue_types_and_silence(self):
         a = self.audio

@@ -6,6 +6,8 @@ import math
 import cv2
 import numpy as np
 
+from .stage_accents import EXTRA_COLORS
+
 AA = cv2.LINE_AA
 
 
@@ -51,7 +53,7 @@ def _light(roi, tube, brightness, blur, fringe):
     cv2.addWeighted(roi,1.,tube,brightness,0,dst=roi)
 
 
-def arc(rgb, box, aa, i, c, fx, response, color):
+def arc(rgb, box, aa, i, c, fx, response, color, second=None):
     """Two time-offset voltage traces. One ionised fringe and a hot core."""
     roi, tube, (l,t,r,b) = _surface(rgb, box)
     w,h = r-l,b-t
@@ -78,7 +80,7 @@ def arc(rgb, box, aa, i, c, fx, response, color):
     for layer, line in enumerate((shape, .65*shape-.32*_spread(past,n))):
         line = _path(np.tanh(line*1.35),l,y,w,scale)
         pen = max(1,round(u*(1.25 if layer or prism else 1.95)))
-        _ink(tube,line,tint if layer==0 else (65,157,243),pen)
+        _ink(tube,line,tint if layer==0 else (second or (65,157,243)),pen)
         if layer == 0:
             core = line
     if fx.trails:
@@ -88,7 +90,8 @@ def arc(rgb, box, aa, i, c, fx, response, color):
     cv2.addWeighted(tube, .84, small, .51+1.66*blur, 0, dst=tube)
     _light(roi,tube,.94,(2.2 if prism else 5.1)*blur,
            u*fx.amount("dispersion")*(1.5+4*pulse))
-    _ink(roi,core,(240,255,255),max(1,round(u*(.9 if prism else 1.7))))
+    white = (240,255,255) if second is None else tuple(126+v//2 for v in color)
+    _ink(roi,core,white,max(1,round(u*(.9 if prism else 1.7))))
 
 
 def _levels(aa, i, c, fx, response, reference):
@@ -202,11 +205,72 @@ def _eclipse(tube, coords, levels, c, fx, accent):
             cv2.circle(tube,tuple(point),round(h*.013*16),color,-1,AA,4)
 
 
-def meters(rgb, box, aa, i, c, fx, response, reference, accent):
+def _candy(tube, coords, levels, c, fx, palette):
+    l,t,r,b = coords
+    w,h = r-l,b-t
+    n = 28
+    strength = min(.91, .73+fx.amount("bass_scale")*(.21*c.bass+.12*c.contact))
+    live, trail, peak = [np.clip(_spread(a,n,.70),0.,1.)**1.24*strength for a in levels]
+    palette = np.linspace(*palette[2:],n)
+    width = max(1,round(.54*w/n))
+    for j,color in enumerate(palette):
+        x = round(l+(j+.5)*w/n)
+        y = b-round((.045+live[j])*h)
+        if fx.trails:
+            end = b-round((.045+trail[j])*h)
+            cv2.line(tube,(x,b),(x,end),(color*fx.amount("trails")*.34).tolist(),width,AA)
+        cv2.line(tube,(x,b),(x,y),color.tolist(),width,AA)
+        if fx.peaks:
+            dot = b-round((.085+peak[j])*h)
+            cv2.circle(tube,(x,dot),max(1,round(width*.21)),
+                       (color*fx.amount("peaks")).tolist(),-1,AA)
+        if width >= 4:
+            cv2.circle(tube,(x-width//6,y),max(1,width//7),(255,253,255),-1,AA)
+
+
+def _blades(tube, coords, levels, c, fx, palette):
+    l,t,r,b = coords
+    w,h = r-l,b-t
+    n = 52
+    strength = min(.99, .78+fx.amount("bass_scale")*(.23*c.bass+.22*c.contact))
+    live, trail, peak = [np.clip(_spread(a,n,.47),0.,1.)**1.52*strength for a in levels]
+    primary, accent = np.asarray(palette[2:])
+    pen = max(1,round(h/136))
+    dx = w/n
+    for j,value in enumerate(live):
+        x = round(l+(j+.13)*dx)
+        x1 = max(x+1,round(l+(j+.83)*dx))
+        y = b-max(pen,round(h*value))
+        if fx.trails:
+            red = (accent*fx.amount("trails")*.43).tolist()
+            cv2.rectangle(tube,(x,b-round(h*trail[j])),(x1,b),red,-1)
+        edge = min(b,y+max(1,round(dx*.40)))
+        blade = np.int32([(x,b),(x,edge),(x1,y),(x1,b)])
+        cv2.fillConvexPoly(tube,blade,(primary*(.53+.45*value)).tolist(),AA)
+        cv2.line(tube,(x,int(blade[1,1])),(x1,y),(255,161,148),pen,AA)
+        if fx.peaks:
+            mark = b-round(h*peak[j])
+            cv2.line(tube,(x,mark),(x1,mark),(primary*fx.amount("peaks")).tolist(),pen,AA)
+
+
+def meters(rgb, box, aa, i, c, fx, response, reference, palette):
     roi, tube, coords = _surface(rgb, box)
     levels = _levels(aa,i,c,fx,response,reference)
-    art = {"prism":_prism,"voltage":_voltage,"eclipse":_eclipse}[fx.theme]
-    art(tube,coords,levels,c,fx,accent)
+    if fx.theme == "sugar":
+        _candy(tube,coords,levels,c,fx,palette)
+        # Knock out the plate below the candy stripes so the mint survives
+        # both additive bloom and the brighter pink backgrounds.
+        matte = 255 - tube.max(axis=2)
+        cv2.multiply(roi, cv2.cvtColor(matte, cv2.COLOR_GRAY2RGB), dst=roi, scale=1/255)
+    elif fx.theme == "noir":
+        _blades(tube,coords,levels,c,fx,palette)
+    else:
+        art = {"prism":_prism,"voltage":_voltage,"eclipse":_eclipse}[fx.theme]
+        art(tube,coords,levels,c,fx,palette[-1])
+        if palette in EXTRA_COLORS.values():
+            tint = np.linspace(*palette[2:],tube.shape[1],dtype=np.float32)
+            value = tube.max(axis=2,keepdims=True)
+            tube[:] = np.clip(value/255*tint + np.maximum(value.astype(np.float32)-220,0)*1.2,0,255)
     strength = fx.amount("dispersion")*(.45+2.4*c.contact)
     if fx.theme == "voltage":
         strength *= 2.55

@@ -5,16 +5,17 @@ import math
 from functools import lru_cache
 from pathlib import Path
 
-import numpy as np
 from PySide6.QtCore import Qt, QSize, QRectF, QPointF, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontDatabase, QIcon, QImage, QLinearGradient, QPainter,
+    QColor, QFont, QFontDatabase, QIcon, QImage, QPainter,
     QPainterPath, QPen, QPixmap, QPolygonF,
 )
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFrame, QHBoxLayout, QLabel,
     QPushButton, QSlider, QVBoxLayout, QWidget,
 )
+
+from .timeline import Timeline
 
 PACKAGE = Path(__file__).parent
 ASSETS = PACKAGE / "assets"
@@ -449,130 +450,3 @@ class KeyTimeline(QWidget):
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.MouseButton.LeftButton:
             self._seek(event)
-
-
-class Timeline(QWidget):
-    scrub = Signal(float)
-    started = Signal()
-    finished = Signal()
-
-    def __init__(self):
-        super().__init__()
-        self.audio = None
-        self.position = 0.
-        self.cached = None
-        self.setMinimumWidth(100)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("拖动定位  ·  按住 Shift 吸附至最近的节拍")
-
-    def load(self, analysis):
-        self.audio = analysis
-        self.beats = (analysis.beat_times if analysis.beat_times is not None else np.flatnonzero(analysis.beat)/analysis.fps)
-        self.cached = None
-        self.update()
-
-    def _paint_track(self, w, h):
-        margin = 10
-        dpr = self.devicePixelRatioF()
-        image = QPixmap(round(w*dpr), round(h*dpr))
-        image.setDevicePixelRatio(dpr)
-        image.fill(Qt.GlobalColor.transparent)
-        p = QPainter(image)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        width = w-2*margin
-        self.labels = []
-        duration = self.audio.duration
-        step = next((v for v in (.1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600)
-                     if v * width >= 76 * duration), max(1, math.ceil(duration*76/width)))
-        for i in range(math.floor(duration*5/step)+1):
-            x = margin + width*i*step/(duration*5)
-            p.setPen(QColor("#3e4a5f" if i % 5 == 0 else "#293241"))
-            p.drawLine(QPointF(x, 24 if i%5 == 0 else 28), QPointF(x, 31))
-            if i % 5 == 0 and x <= w-37:
-                time = i*step/5
-                t = f"{int(time//60):02}:{int(time%60):02}" if step >= 1 else f"{time:.1f}s"
-                self.labels.append((x, t))
-        sky = QLinearGradient(0, 32, 0, h)
-        sky.setColorAt(0, QColor("#152330"))
-        sky.setColorAt(1, QColor("#15212f"))
-        p.setPen(QPen(QColor("#233445"), 1))
-        p.setBrush(sky)
-        p.drawRoundedRect(QRectF(margin, 33, width, h-39), 5, 5)
-        if len(self.beats) and width/len(self.beats) > 8:
-            p.setPen(QColor("#273b4c"))
-            for t in self.beats:
-                x = margin + width * t/duration
-                p.drawLine(QPointF(x, 34), QPointF(x, h-7))
-                p.fillRect(QRectF(x-1, 33, 2, 3), QColor("#53778e"))
-        if self.audio.tempo_map is not None:
-            for part in self.audio.tempo_map.segments:
-                start=part.start+self.audio.tempo_map.offset/1000
-                if 0<=start<duration:
-                    x=margin+width*start/duration
-                    p.setPen(QPen(QColor("#f0be79"),1.3))
-                    p.drawLine(QPointF(x,30),QPointF(x,h-5))
-                    p.setFont(font(10,600,name=MONO))
-                    p.drawText(QPointF(x+3,30),f"{part.bpm:g}")
-        # Preserve transients when displaying a ten-minute song in one row.
-        count = max(1, (width-10)//3)
-        samples = (np.zeros(1) if self.audio.wave.strides[0]==0 else
-                   np.maximum(self.audio.rms,np.abs(self.audio.wave).max(axis=1)*.72))
-        if count < len(samples):
-            levels = np.maximum.reduceat(samples, np.linspace(0, len(samples), count, endpoint=False).astype(int))
-        else:
-            levels = np.interp(np.linspace(0, len(samples)-1, count), np.arange(len(samples)), samples)
-        levels /= max(float(levels.max()), .001)
-        p.setPen(Qt.PenStyle.NoPen)
-        wave = QLinearGradient(0, 0, w, 0)
-        wave.setColorAt(0, QColor("#49cfbd"))
-        wave.setColorAt(.48, QColor("#60c9ea"))
-        wave.setColorAt(1, QColor("#9694ec"))
-        p.setBrush(wave)
-        mid = 33+(h-39)/2
-        for j, level in enumerate(levels):
-            amp = max(1., ((h-39)/2-4)*float(level))
-            p.drawRoundedRect(QRectF(margin+5+j*3, mid-amp, 1.9, amp*2), .94, .94)
-        p.end()
-        return image
-
-    def paintEvent(self, event):
-        if self.audio is None or self.height() < 52:
-            return
-        key = (self.width(), self.height(), self.devicePixelRatioF())
-        if self.cached is None or self.cache_key != key:
-            self.cached = self._paint_track(*key[:2])
-            self.cache_key = key
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.drawPixmap(0, 0, self.cached)
-        x = 10 + (self.width()-20)*self.position/self.audio.duration
-        p.setFont(font(10, name=MONO))
-        p.setPen(QColor(MUTED))
-        for pos, text in self.labels:
-            if x < pos-9 or x > pos+39:
-                p.drawText(QPointF(pos, 17), text)
-        p.fillRect(QRectF(10, 33, x-10, self.height()-39), QColor(49, 231, 199, 29))
-        p.setPen(QPen(QColor(ACCENT), 1.6))
-        p.drawLine(QPointF(x, 13), QPointF(x, self.height()-4))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(ACCENT))
-        p.drawPolygon(QPolygonF([QPointF(x-6, 4), QPointF(x+6, 4), QPointF(x+6, 14),
-                                QPointF(x, 20), QPointF(x-6, 14)]))
-        p.end()
-
-    def _seek(self, event):
-        time = max(0., min(1., (event.position().x()-10)/(self.width()-20))) * self.audio.duration
-        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and len(self.beats):
-            time = self.beats[np.argmin(np.abs(self.beats-time))]
-        self.scrub.emit(float(time))
-
-    def mousePressEvent(self, event):
-        self.started.emit()
-        self._seek(event)
-
-    def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.MouseButton.LeftButton:
-            self._seek(event)
-
-    def mouseReleaseEvent(self, event):
-        self.finished.emit()

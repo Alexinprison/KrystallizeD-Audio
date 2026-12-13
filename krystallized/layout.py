@@ -14,7 +14,8 @@ from .composition import Element, MAX_LAYERS, read_element, relative_image
 from .effects import ALIGNS, THEMES, Effects
 
 WIDTH, HEIGHT = 1280, 720
-PALETTES = {"dusk": "暮光紫", "lagoon": "冰川蓝", "ember": "琥珀橙"}
+PALETTES = {"dusk": "暮光紫", "lagoon": "冰川蓝", "ember": "琥珀橙",
+            "candy": "蜜桃粉", "crimson": "绯红黑"}
 MODES = {"bars": "柱状频谱", "ring": "环形频谱"}
 NAMES = {
     "background": "背景", "glow": "光晕", "grid": "曲线网格", "particles": "星尘",
@@ -174,12 +175,24 @@ def _geometry(theme, mode, align):
         fields = dict(cover=(275, 359, 370, 370), spectrum=(850, 465, 660, 180),
                       wave=(640, 350, 1290, 170), title=(862, 150, 634, 75),
                       artist=(862, 224, 634, 46), progress=(850, 597, 660, 76))
+    elif theme == "sugar":
+        fields = dict(cover=(300, 356, 360, 360), spectrum=(864, 442, 564, 142),
+                      wave=(862, 338, 584, 64), title=(864, 197, 576, 99),
+                      artist=(864, 279, 576, 41), progress=(864, 569, 566, 78))
+    elif theme == "noir":
+        fields = dict(cover=(992, 357, 344, 344), spectrum=(385, 463, 584, 160),
+                      wave=(384, 330, 588, 82), title=(381, 185, 586, 96),
+                      artist=(385, 262, 586, 41), progress=(385, 604, 584, 84))
     else:
         fields = dict(cover=(258, 360, 354, 354), spectrum=(855, 425, 670, 180),
                       wave=(855, 371, 670, 109), title=(855, 203, 670, 82),
                       artist=(855, 270, 670, 46), progress=(855, 556, 670, 76))
     if align == "center" and theme == "eclipse" and mode != "ring":
         fields.update(title=(854, 466, 624, 97), artist=(854, 552, 624, 52))
+    if theme == "noir":
+        # The dial begins concentric with the sleeve and remains independently movable.
+        size = 428 if mode == "ring" else 690
+        fields["grid"] = (*fields["cover"][:2], size, size)
     return fields
 
 
@@ -202,7 +215,28 @@ def theme_preset(key="prism", mode="bars", align=None):
     layout.fx.outro = 1.5
     layout.fx.decay = .26
     layout.fx.flash = .40
-    layout.palette = {"prism": "dusk", "voltage": "lagoon", "eclipse": "ember"}[key]
+    layout.palette = {"prism": "dusk", "voltage": "lagoon", "eclipse": "ember",
+                      "sugar": "candy", "noir": "crimson"}[key]
+    if key == "sugar":
+        layout.fx.shake = .22
+        layout.fx.edge_style = "shadow"
+        layout.fx.text_edge = .86
+        layout.fx.text_gradient = .54
+        layout.fx.bloom = .20
+        layout.fx.flash = .23
+        layout.fx.hue = .12
+        layout.fx.lights = .39
+        layout.fx.dispersion = .13
+        layout.fx.vignette = .30
+        layout.fx.grain = .08
+    elif key == "noir":
+        layout.fx.grain = .33
+        layout.fx.hue = .09
+        layout.fx.vignette = .88
+        layout.fx.shake = .74
+        layout.fx.text_glow = .23
+        layout.fx.text_gradient = .22
+        layout.fx.tracking = .88
     for name, (x, y, w, h) in _geometry(key, mode, align).items():
         layout.layers[name].move(x / WIDTH, y / HEIGHT)
         layout.layers[name].scale = 1.
@@ -235,6 +269,9 @@ def save_layout(layout: Layout, path: Path) -> None:
     layout.fx.validate()
     config = asdict(layout)
     fx = config["fx"]
+    if fx.get("midi_events"):
+        # The legacy flat time list is reconstructed from the editable notes.
+        fx.pop("midi_notes", None)
     if fx["background"] in MEDIA:
         relative_image(fx, path.parent)
     else:
@@ -245,7 +282,13 @@ def save_layout(layout: Layout, path: Path) -> None:
         for entry in config["composition"]:
             read_element(entry,path.parent)
             relative_image(entry,path.parent)
-    text = json.dumps({"version": 4 if layout.composition is not None else 3, **config}, ensure_ascii=False, indent=2, allow_nan=False)
+    # Keep large scores compact, and never overwrite a usable template with
+    # a file too large to load through the same editor.
+    indent = None if len(fx.get("midi_events", ())) > 20000 else 2
+    text = json.dumps({"version": 4 if layout.composition is not None else 3, **config},
+                      ensure_ascii=False, indent=indent, allow_nan=False)
+    if len(text.encode("utf-8")) + 2 > 8_000_000:
+        raise ValueError("模板超过 8 MB，请分开保存 MIDI 或精简关键帧。")
     tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
     try:
         with tmp:
@@ -293,6 +336,17 @@ def load_layout(path: Path) -> Layout:
             if not isinstance(effects, dict):
                 raise ValueError
             effects.pop("shockwave", None)
+            # 4.x stored separate camera and scene switches. Preserve explicit
+            # MIDI and metrical choices, and use onsets for the former hybrid.
+            camera = effects.pop("camera_mode", None)
+            source = effects.get("beat_source")
+            if camera == "trigger":
+                effects["beat_source"] = "trigger"
+            elif source in ("beat", "downbeat") or camera == "downbeat":
+                effects["beat_source"] = "sync"
+                effects["sync_division"] = "1/4" if source == "beat" else "bar"
+            elif source in ("hybrid", "onset"):
+                effects["beat_source"] = "auto"
             layout.fx = Effects(**effects)
     except (KeyError, ValueError, TypeError, RecursionError) as exc:
         raise ValueError("模板无效，请选择 KrystallizeD Audio 导出的版本 1 至 4 的完整 JSON 模板并检查外部图片或视频。") from exc

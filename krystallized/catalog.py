@@ -236,6 +236,8 @@ def separate(layout):
         "eclipse":("dots","chrome","brackets","script","ruler"),
         "legacy":("bars","twin","square","modern","line"),
         "prism":("mountains","electric","brackets","prism","clock"),
+        "sugar":("bars","ribbon","polaroid","modern","beads"),
+        "noir":("blocks","twin","brackets","voltage","segments"),
     }
     spec,wave,cover,face,line=variants[theme]
     if ring:

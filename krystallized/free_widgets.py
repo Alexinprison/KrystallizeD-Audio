@@ -440,6 +440,7 @@ _PALETTES = (
     ("极光", "#30F3D1", "#7181FF"), ("冰河", "#ACF9FF", "#077CFF"),
     ("霓虹", "#963AFF", "#FF77C5"), ("珊瑚", "#FF6188", "#FFCA71"),
     ("晨曦", "#FFF9E2", "#EBAB6B"), ("银白", "#FFFFFF", "#9EADC9"),
+    ("蜜桃粉", "#FF93C5", "#8CFFEE"), ("绯红黑", "#FF1B33", "#100208"),
 )
 
 
@@ -711,7 +712,7 @@ class LayerInspector(QFrame):
         page.addWidget(self.audio_hint)
         page.addSpacing(5)
         page.addWidget(rule())
-        page.addWidget(button("鼓轨 · 镜头推进曲线", lambda: self.host.edit_camera(), kind="quiet"))
+        page.addWidget(button("编辑响度响应曲线", lambda: self.host.edit_camera(audio_only=True), kind="quiet"))
         page.addWidget(label("实时能量", INK, 13, 600))
         self.levels = _Levels(self.host)
         page.addWidget(self.levels)
@@ -806,13 +807,13 @@ class LayerInspector(QFrame):
         elif item.driver == "onset":
             hint = "响应起音瞬间，包括节拍之间的加花。"
         elif item.driver == "kick":
-            hint = "遵循「节拍判定」。可在镜头推进曲线中选择下拍、起音或每拍。"
+            hint = "跟随「场景参数 → 风格 → 节拍判定」中的模式与关键帧。"
         elif item.driver == "level":
-            hint = "使用镜头电平曲线和平滑度，启用鼓组时跟随鼓轨，否则跟随原曲。"
+            hint = "按音频模式选定的来源、响度曲线和平滑度连续响应。"
         elif item.driver == "drums" and not getattr(self.host, "drum_path", None):
-            hint = "点击下方「鼓轨」导入已有鼓轨，或从原曲中分离鼓组。"
+            hint = "点击下方「鼓轨」导入已有鼓轨。"
         elif item.driver == "drums" and item.target == "scale":
-            hint = "独立使用鼓轨电平。可在「镜头推进曲线」中试听鼓轨、调节曲线和平滑度。"
+            hint = "独立使用鼓轨电平，与音频模式共用响度曲线和平滑度。"
         else:
             hint = "正值随信号增强，负值反向变化。"
         self.audio_hint.setText(hint)

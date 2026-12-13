@@ -12,7 +12,7 @@ import numpy as np
 
 from krystallized.__main__ import _parser, _run
 from krystallized.analysis import analyze_pcm
-from krystallized.camera_curve import drum_amplitude, trigger_amplitude
+from krystallized.camera_curve import camera_amplitude, drum_amplitude, trigger_amplitude
 from krystallized.catalog import first_mix, separate
 from krystallized.effects import Effects
 from krystallized.layout import load_layout, save_layout, theme_preset
@@ -45,7 +45,7 @@ class TriggerTests(unittest.TestCase):
         rng = np.random.default_rng(440)
         notes = tuple(sorted(rng.uniform(.15, 2., 53).tolist()))
         for attack in (0., .17):
-            fx = Effects(camera_mode="trigger", midi_notes=notes, midi_offset=-.071,
+            fx = Effects(beat_source="trigger", midi_notes=notes, midi_offset=-.071,
                          push_attack=attack, push_sustain=.013, decay=.08)
             def one(age):
                 if age < 0:
@@ -60,21 +60,21 @@ class TriggerTests(unittest.TestCase):
 
     def test_midi_overrides_mix_and_drum_even_at_first_frame(self):
         aa = SimpleNamespace(drum_db=np.zeros(140), fps=60, drum_delay=0.)
-        fx = Effects(camera_mode="trigger", midi_notes=(0., 1.2), shake=0., push=1.)
-        for source in (aa, None):
-            def zoom(t):
-                return _camera((320,180), fx, t, 1., 1., source)[2]
-            self.assertEqual(zoom(0.), 1.035)
-            self.assertEqual(zoom(1.), 1.)
-            self.assertEqual(zoom(1.2), 1.035)
-        self.assertEqual(_camera((320,180), replace(fx, camera_mode="audio"), 1., 0., 0., aa)[2], 1.035)
+        fx = Effects(beat_source="trigger", midi_notes=(0., 1.2), shake=0., push=1.)
+        def zoom(t, settings):
+            value = camera_amplitude(aa, settings, t)
+            return _camera((320,180), settings, t, value, value)[2]
+        self.assertEqual(zoom(0., fx), 1.035)
+        self.assertEqual(zoom(1., fx), 1.)
+        self.assertEqual(zoom(1.2, fx), 1.035)
+        self.assertEqual(zoom(1., replace(fx, beat_source="audio")), 1.035)
 
     def test_all_layouts_and_medley_honor_trigger_without_stem(self):
         audio = analyze_pcm(np.zeros(24000*8))
         track = Track("Key", "Player", None)
         size = (320, 180)
         layout = theme_preset("prism")
-        layout.fx = replace(layout.fx, camera_mode="trigger", midi_notes=(4.,),
+        layout.fx = replace(layout.fx, beat_source="trigger", midi_notes=(4.,),
                             push=1., push_sustain=.04, push_decay=.2, intensity="low")
         for layers in (None, separate(layout), first_mix()):
             scene = replace(layout, composition=layers)
@@ -90,7 +90,7 @@ class TriggerTests(unittest.TestCase):
         self.assertGreater(len(reel.renderers), 1)
         for view in reel.renderers.values():
             fx = view.layout.fx
-            self.assertEqual(fx.camera_mode, "trigger")
+            self.assertEqual(fx.beat_source, "trigger")
             self.assertAlmostEqual(fx.amount("push"), .52)
             self.assertAlmostEqual(trigger_amplitude(fx, 4.14), .5)
 
@@ -113,13 +113,13 @@ class TriggerTests(unittest.TestCase):
             self.assertNotIn(str(root), path.read_text(encoding="utf-8"))
             fx = load_layout(path).fx
             self.assertEqual(scene.fx, fx)
-            self.assertEqual(fx.camera_mode, "trigger")
+            self.assertEqual(fx.beat_source, "trigger")
             self.assertEqual(fx.midi_notes, read_midi(MIDI))
             self.assertEqual(len(fx.midi_notes), 40)
             self.assertEqual(fx.midi_name, source.name)
             self.assertEqual(fx.push, .92)
-            self.assertAlmostEqual(trigger_amplitude(fx, .06), .5)
-            self.assertAlmostEqual(trigger_amplitude(fx, .291), .5)
+            self.assertAlmostEqual(trigger_amplitude(fx, .06), .5*112/127)
+            self.assertAlmostEqual(trigger_amplitude(fx, .291), .5*112/127)
             raw = json.loads(path.read_text(encoding="utf-8"))
             raw["fx"]["midi_notes"] = [3, 2]
             path.write_text(json.dumps(raw), encoding="utf-8")
@@ -127,12 +127,13 @@ class TriggerTests(unittest.TestCase):
                 load_layout(path)
 
     def test_invalid_template_and_missing_midi(self):
-        for bad in ({"camera_mode":"other"}, {"camera_mode":"trigger"}, {"midi_notes":[True]},
+        for bad in ({"beat_source":"other"}, {"midi_events":[(.1,36,128,1.)]}, {"midi_notes":[True]},
                     {"midi_notes":[float("inf")]}, {"midi_notes":[-1.]}, {"midi_notes":[.1,.1]},
                     {"midi_name":42}, {"midi_offset":-61}, {"push_attack":2.01}, {"push_decay":0},
                     {"push_sustain":float("nan")}, {"push_sustain":-1}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 Effects(**bad).validate()
-        args = _parser().parse_args(["preview", "song.wav", "unused.png", "--camera-mode","trigger"])
-        with self.assertRaisesRegex(ValueError, "MIDI"):
+        args = _parser().parse_args(["preview", "song.wav", "unused.png", "--midi", "missing.mid"])
+        with patch("krystallized.__main__.Project.open"), patch("krystallized.__main__._timing"), \
+                self.assertRaisesRegex(ValueError, "MIDI"):
             _run(args)

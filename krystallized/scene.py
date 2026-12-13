@@ -16,7 +16,7 @@ from PIL import Image, ImageOps
 
 from .artwork import landscape
 from .background import VideoFrames, frame_media, framing
-from .camera_curve import MAX_ZOOM, camera_amplitude
+from .camera_curve import MAX_ZOOM
 
 # The encoder also needs CPU time. Tiny OpenCV filters do poorly with a worker
 # per logical processor, particularly on Windows machines with many cores.
@@ -48,17 +48,11 @@ def _noise(t):
     return x + (u - x) * k, y + (v - y) * k
 
 
-def _camera(size, fx, seconds, bass, pulse, audio=None):
+def _camera(size, fx, seconds, bass, pulse):
     w, h = size
     opening = _smooth(seconds / .12)
     shake = min(1., .28 * bass + .72 * pulse) * fx.amount("shake") * opening
-    level = camera_amplitude(audio, fx, seconds)
-    if level is None:
-        # Standalone Scene callers can supply only an envelope. Metadata-only
-        # audio views should wait for measured levels before starting zoom.
-        level = min(1., .42 * bass + .58 * pulse) * opening if audio is None else 0.
-    # Measured drum hits can start on the very first PCM sample.
-    zoom = level * fx.amount("push")
+    zoom = min(1., .42*bass + .58*pulse) * fx.amount("push")
     x, y = _noise(seconds / fx.shake_period)
     return w * .004 * shake * x, h * .005 * shake * y, 1 + MAX_ZOOM * zoom
 
@@ -248,16 +242,16 @@ class Scene:
         noise = cv2.cvtColor(crop, cv2.COLOR_GRAY2RGB)
         cv2.addWeighted(rgb, 1., noise, amount, -128 * amount, dst=rgb)
 
-    def camera_push(self, img, fx, seconds):
+    def camera_push(self, img, fx, seconds, bass, pulse, envelope):
         """Add just the selected camera to a composition with its own light passes."""
-        if not fx.push:
+        if not (fx.push or fx.shake):
             return img
-        camera = replace(fx, shake=0., hue=0., flash=0., bloom=0., grain=0.)
-        return self.finish(img, camera, seconds, 0., 0.)
+        camera = replace(fx, hue=0., flash=0., bloom=0., grain=0.)
+        return self.finish(img, camera, seconds, bass, pulse, envelope)
 
     def finish(self, img, fx, seconds, bass, pulse, envelope=None):
         opening = _smooth(seconds / .12)
-        pose = _camera(self.size, fx, seconds, bass, pulse, self.audio)
+        pose = _camera(self.size, fx, seconds, bass, pulse)
         angle = .09 * fx.amount("hue") * pulse * opening
         flash = .05 * fx.amount("flash") * pulse * opening
         bloom = fx.amount("bloom") * opening
@@ -276,7 +270,7 @@ class Scene:
                 for sign, mix in ((-1, weight / (1 - weight)), (1, weight)):
                     sample = max(0., seconds + .5 * sign * fx.shutter)
                     levels = envelope(sample) if envelope else (bass, pulse)
-                    shifted = _camera(self.size, fx, sample, *levels, audio=self.audio)
+                    shifted = _camera(self.size, fx, sample, *levels)
                     other = _warp(source, self.size, shifted)
                     cv2.addWeighted(rgb, 1 - mix, other, mix, 0, dst=rgb)
         if angle or flash:

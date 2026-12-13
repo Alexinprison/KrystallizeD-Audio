@@ -11,20 +11,18 @@ import wave
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 from krystallized.analysis import analyze_pcm, analyze_stem
 from krystallized.camera_curve import drum_amplitude, response
 from krystallized.camera_dialog import CameraDialog
 from krystallized.catalog import first_mix
-from krystallized.drums import prepare_stem, separate
+from krystallized.drums import prepare_stem
 from krystallized.effects import Effects
 from krystallized.layout import load_layout, preset, save_layout
-from krystallized.manual_drums import write_drums
 from krystallized.media import Track, find_ffmpeg
 from krystallized.render import Renderer
 from krystallized.rhythm import BeatSettings, Segment, timed_analysis
-from krystallized.scene import _camera
 from krystallized.studio_widgets import setup
 
 
@@ -70,18 +68,20 @@ class CameraCurveTests(unittest.TestCase):
         self.assertEqual(drum_amplitude(loud, fx, 1.15), 0.)
         self.assertEqual(drum_amplitude(loud, fx, 1.31), 0.)
         self.assertTrue(loud.beat[90])
-        self.assertEqual(_camera((640, 360), fx, 1.5, 1., 1., loud)[2], 1.)
-        self.assertEqual(_camera((640, 360), fx, 1., 0., 0., loud)[2], 1.035)
-        first = replace(loud, drum_db=np.roll(loud.drum_db, -60))
-        self.assertEqual(_camera((640, 360), fx, 0., 0., 0., first)[2], 1.035)
-        # The full mix's dB curve drives zoom when drums are not selected.
+        layout = preset()
+        layout.response = 1.
+        layout.fx = replace(fx, beat_source="audio")
+        view = Renderer(loud, Track("A", "B", None), layout, (320,180))
+        self.assertEqual(view._envelope(1.5), (0., 0.))
+        self.assertEqual(view._envelope(1.), (1., 1.))
         mix = timed_analysis(analyze_pcm(np.zeros(48000)), BeatSettings(), loud)
         self.assertIsNone(mix.drum_db)
-        self.assertEqual(_camera((640, 360), fx, 1.5, 1., 1., mix)[2], 1.)
+        self.assertEqual(drum_amplitude(mix, fx, 1.), 1.)
+        self.assertEqual(drum_amplitude(mix, replace(fx, audio_source="mix"), 1.), 0.)
 
     def test_fractional_offset_different_lengths_and_repeatable_seek(self):
         hit = drum_track(offset=47.)
-        fx = Effects(push=1., push_curve=[[0., .7]], push_smoothing=0.)
+        fx = Effects(beat_source="audio", push=1., push_curve=[[0., .7]], push_smoothing=0.)
         self.assertAlmostEqual(drum_amplitude(hit, fx, 1.047), .7)
         self.assertEqual(drum_amplitude(hit, fx, 1.), 0.)
         for n in (31000, 96000):
@@ -103,7 +103,7 @@ class CameraCurveTests(unittest.TestCase):
             self.assertNotEqual(source, renderer.frame(1.047).tobytes())
             self.assertEqual(silent, renderer.frame(1.6).tobytes())
 
-    def test_aligned_stereo_and_generated_stems(self):
+    def test_aligned_antiphase_stereo_stem(self):
         try:
             ffmpeg = find_ffmpeg()
         except FileNotFoundError:
@@ -127,18 +127,6 @@ class CameraCurveTests(unittest.TestCase):
             aa = timed_analysis(stem, settings, stem)
             self.assertGreater(drum_amplitude(aa, Effects(push_smoothing=0.), 1.1), .85)
             self.assertEqual(drum_amplitude(aa, Effects(), 1.), 0.)
-            hits = [(.3, "kick", .05), (1.1, "kick", 1.)]
-            write_drums(hits, 2.5, path)
-            settings = BeatSettings(drums=True, hits=hits)
-            prepare_stem(path, aligned, ffmpeg, 2.5)
-            stem = analyze_stem(aligned, ffmpeg)
-            aa = timed_analysis(stem, settings, stem)
-            fx = Effects(push_threshold=-20.)
-            self.assertEqual(drum_amplitude(aa, fx, .3), 0.)
-            self.assertGreater(drum_amplitude(aa, fx, 1.1), .1)
-            separate(path, aligned, ffmpeg, method="fast")
-            stem = analyze_stem(aligned, ffmpeg)
-            self.assertGreater(stem.rms_db.max(), -36.)
 
 
 class CameraDialogTests(unittest.TestCase):
@@ -155,18 +143,22 @@ class CameraDialogTests(unittest.TestCase):
         self.addCleanup(host.deleteLater)
         mix = analyze_pcm(np.zeros(48000))
         audio = timed_analysis(mix, BeatSettings(), drum_track())
-        d = CameraDialog(host, Effects(), audio, 1.)
+        d = CameraDialog(host, Effects(beat_source="audio", audio_source="mix"), audio, 1.)
         d.smoothing.setValue(0.)
         self.assertIn("原曲", d.readout.text())
         self.assertLess(d.current, -60.)
         with patch.object(d.player, "play") as play, patch.object(d.player, "stop") as stop:
             d.play.click()
             play.assert_called_with(host.song.path, 1., "ffmpeg")
-            d.monitor.setCurrentIndex(1)
-            d.monitor.activated.emit(1)
+            d.reject()
+            self.assertFalse(d.timer.isActive())
+            stop.assert_called()
+        d = CameraDialog(host, Effects(beat_source="audio", push_smoothing=0.), audio, 1.)
+        with patch.object(d.player, "play") as play, patch.object(d.player, "stop") as stop:
+            d.play.click()
             play.assert_called_with(host.drum_path, 1., "ffmpeg")
             self.assertAlmostEqual(d.current, 0.)
-            self.assertIn("独立鼓轨", d.readout.text())
+            self.assertIn("鼓轨", d.readout.text())
             self.assertIn("100.0%", d.readout.text())
             self.assertAlmostEqual(d.graph.histogram[-1], 1.)
             d.smoothing.setValue(100.)
@@ -181,15 +173,12 @@ class CameraDialogTests(unittest.TestCase):
                 d._tick()
             self.assertEqual(d.seek.value(), 1000)
             self.assertAlmostEqual(d.current, 0.)
-            d.mode.buttons["onset"].click()
-            self.assertFalse(d.independent)
-            play.assert_called_with(host.song.path, 1., "ffmpeg")
             d.reject()
             self.assertFalse(d.timer.isActive())
             stop.assert_called()
 
     def test_drag_insert_delete_presets_and_discard(self):
-        fx = Effects()
+        fx = Effects(beat_source="audio")
         d = CameraDialog(None, fx, drum_track(.5), 1.)
         self.addCleanup(d.deleteLater)
         d.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -217,85 +206,27 @@ class CameraDialogTests(unittest.TestCase):
         d.threshold.setValue(-20.)
         d.amount.setValue(50.)
         self.assertEqual(replace(fx, **d.values),
-                         Effects(push=.5, push_curve=[[0., 1.]], push_threshold=-20.))
+                         Effects(beat_source="audio", push=.5, push_curve=[[0., 1.]], push_threshold=-20.))
         d.reset()
         self.assertEqual(replace(fx, **d.values), fx)
         d.choose("custom")
         d.accept()
         self.assertEqual(d.result(), QDialog.DialogCode.Accepted)
         replace(fx, **d.values).validate()
-        self.assertEqual(fx, Effects())
+        self.assertEqual(fx, Effects(beat_source="audio"))
 
-    def test_midi_import_preview_and_switching_without_drums(self):
-        fx = Effects(decay=.26)
-        d = CameraDialog(None, fx, analyze_pcm(np.zeros(24000*8)), 1.5)
+    def test_trigger_preview_weights_and_shared_envelope(self):
+        fx = Effects(beat_source="trigger", midi_events=((.5, 36, 32, .1), (.5, 38, 96, .1)),
+                     midi_offset=.02)
+        d = CameraDialog(None, fx, drum_track(.5), .6)
         self.addCleanup(d.deleteLater)
-        d.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
-        d.show()
-        self.app.processEvents()
-        d.mode.buttons["trigger"].click()
-        self.assertFalse(d.confirm.isEnabled())
-        d.accept()
-        self.assertNotEqual(d.result(), QDialog.DialogCode.Accepted)
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "弹跳.midi"
-            path.write_bytes(bytes.fromhex(
-                "4d546864 00000006 0000 0001 0060 4d54726b 0000000c "
-                "00 90 24 40 60 90 26 55 00 ff 2f 00"))
-            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "")):
-                d.pick_midi.click()
-            self.assertTrue(d.confirm.isEnabled())
-            self.assertEqual(d.values["midi_notes"], (0., .5))
-            self.assertEqual(d.values["midi_name"], path.name)
-            path.write_bytes(b"broken")
-            with patch.object(QMessageBox, "warning") as warning:
-                d.load_midi(path)
-                warning.assert_called_once()
-        # A failed replacement leaves the previous parsed notes intact.
-        d.amount.setValue(80)
-        d.attack.setValue(64)
-        d.sustain.setValue(90)
-        self.assertTrue(d.follow.isChecked())
-        self.assertEqual(d.decay.value(), 260)
-        d.decay.setValue(155)
-        self.assertFalse(d.follow.isChecked())
-        d.offset.setValue(-73)
-        self.app.processEvents()
-        self.assertIn("2 个触发点", d.summary.text())
-        self.assertIn("2.80%", d.peak.text())
-        self.assertLess(d.minimumSizeHint().height(), 640)
-        graph = d.trigger_graph
-        before = graph.grab().toImage()
-        QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=graph.strip().center().toPoint())
-        self.assertAlmostEqual(d.position, 4., delta=.02)
-        self.assertNotEqual(graph.grab().toImage(), before)
-        d.mode.buttons["audio"].click()
-        self.assertEqual(d.values["camera_mode"], "audio")
-        self.assertEqual(d.values["push_decay"], .155)
-        d.mode.buttons["trigger"].click()
-        expected = replace(fx, camera_mode="trigger", midi_name="弹跳.midi", midi_notes=(0., .5),
-                           push=.8, push_attack=.064, push_sustain=.09, push_decay=.155, midi_offset=-.073)
-        self.assertEqual(replace(fx, **d.values), expected)
-        d.confirm.click()
-        self.assertEqual(d.result(), QDialog.DialogCode.Accepted)
-        self.assertEqual(fx, Effects(decay=.26))
-
-    def test_clear_and_restore_trigger_settings(self):
-        fx = Effects(camera_mode="trigger", midi_notes=(2.,), midi_name="cue.mid",
-                     push_decay=.6, midi_offset=.025)
-        d = CameraDialog(None, fx)
-        self.addCleanup(d.deleteLater)
-        self.assertTrue(d.mode.buttons["trigger"].isChecked())
-        self.assertFalse(d.follow.isChecked())
-        d.follow.click()
-        self.assertIsNone(d.values["push_decay"])
-        self.assertEqual(d.decay.value(), 340.)
-        d.remove_midi.click()
-        self.assertFalse(d.confirm.isEnabled())
-        self.assertEqual(d.values["midi_notes"], ())
-        self.assertEqual(d.values["midi_offset"], 0.)
-        d.mode.buttons["audio"].click()
-        self.assertTrue(d.confirm.isEnabled())
+        self.assertEqual(len(d.notes), 1)
+        self.assertAlmostEqual(d.notes[0], .52)
+        self.assertAlmostEqual(d.weights[0], 96/127)
+        self.assertFalse(d.trigger_graph.grab().isNull())
+        d.attack.setValue(50.)
+        d.decay.setValue(201.)
+        self.assertEqual(d.values["push_attack"], .05)
+        self.assertEqual(d.values["push_decay"], .201)
         d.reset()
         self.assertEqual(replace(fx, **d.values), fx)
-        self.assertTrue(d.confirm.isEnabled())

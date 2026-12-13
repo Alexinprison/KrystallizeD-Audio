@@ -9,12 +9,14 @@ from PIL import Image
 
 from .background import MEDIA, validate_framing, video_duration
 
-from .camera_curve import CAMERA_MODES, DEFAULT_THRESHOLD, validate_curve
-from .rhythm import BEAT_SOURCES
+from .beat_grid import DIVISIONS
+from .camera_curve import DEFAULT_THRESHOLD, validate_curve
+from .rhythm import BEAT_SOURCES, AUDIO_SOURCES
 from .midi import MAX_NOTES
 from .scene_keys import validate_tracks
 
-THEMES = {"prism": "棱镜", "voltage": "电弧", "eclipse": "月蚀", "legacy": "经典"}
+THEMES = {"prism": "棱镜", "voltage": "电弧", "eclipse": "月蚀",
+          "sugar": "糖心", "noir": "赤夜", "legacy": "经典"}
 LEVELS = {"low": "低", "medium": "中", "high": "高"}
 ALIGNS = {"left": "左对齐", "center": "居中"}
 FONTS = {"modern": "现代无衬线", "classic": "经典衬线"}
@@ -56,15 +58,17 @@ class Effects:
     push: float = _control("镜头推近", .58)
     push_threshold: float = DEFAULT_THRESHOLD
     push_curve: list[list[float]] = field(default_factory=list)
-    camera_mode: str = "audio"
     push_smoothing: float = .05
-    beat_source: str = "hybrid"
+    beat_source: str = "auto"
+    sync_division: str = "1/4"
+    audio_source: str = "drums"
     push_attack: float = 0.
     push_sustain: float = 0.
     push_decay: float | None = None
     # Store absolute note times with the template. They never depend on a
     # local MIDI file, transport state or the song's tempo analysis.
     midi_notes: tuple[float, ...] = ()
+    midi_events: tuple[tuple[float, int, int, float], ...] = ()
     midi_name: str = ""
     midi_offset: float = 0.
     bloom: float = _control("高光泛光", .38)
@@ -96,7 +100,7 @@ class Effects:
     brightness: float = _control("亮度", 1., 0., 2.)
     contrast: float = _control("对比度", 1., 0., 2.)
     saturation: float = _control("饱和度", 1., 0., 2.)
-    scene_keys: dict[str, list[list[float]]] = field(default_factory=dict)
+    scene_keys: dict[str, list[list[float | str]]] = field(default_factory=dict)
 
     def amount(self, name: str) -> float:
         # Letter spacing is a typographic metric, independent of the motion preset.
@@ -105,15 +109,17 @@ class Effects:
 
     def _validate_camera(self):
         validate_curve(self.push_threshold, self.push_curve)
-        if not isinstance(self.camera_mode, str) or self.camera_mode not in CAMERA_MODES:
-            raise ValueError("镜头模式须为电平、下拍、起音或 MIDI。")
+        if not isinstance(self.audio_source, str) or self.audio_source not in AUDIO_SOURCES:
+            raise ValueError("请选择鼓轨优先或原曲。")
+        if self.sync_division not in (*DIVISIONS, "bar"):
+            raise ValueError("无效的同步时值。")
         if not isinstance(self.beat_source, str) or self.beat_source not in BEAT_SOURCES:
             raise ValueError("请选择有效的节拍判定方式。")
         for value, name, low, high in (
-            (self.push_smoothing, "镜头平滑度", 0., 1.),
-            (self.push_attack, "镜头起音", 0., 2.),
+            (self.push_smoothing, "响度平滑度", 0., 1.),
+            (self.push_attack, "节拍起势", 0., 2.),
             (self.push_sustain, "峰值保持时间", 0., 3.),
-            (self.decay if self.push_decay is None else self.push_decay, "镜头回落", .02, 5.),
+            (self.decay if self.push_decay is None else self.push_decay, "节拍回落", .02, 5.),
             (self.midi_offset, "MIDI 偏移", -60., 60.),
         ):
             if type(value) not in (float, int) or not low <= value <= high:
@@ -122,14 +128,28 @@ class Effects:
             raise ValueError("无效的 MIDI 文件名。")
         if not isinstance(self.midi_notes, (tuple, list)) or len(self.midi_notes) > MAX_NOTES:
             raise ValueError(f"最多支持 {MAX_NOTES} 个 MIDI 触发时间。")
-        if self.camera_mode == "trigger" and not self.midi_notes:
-            raise ValueError("Trigger 模式需要含有音符的 MIDI 文件。")
         prev = -1.
         for t in self.midi_notes:
             if type(t) not in (float, int) or not 0 <= t < math.inf or t <= prev:
                 raise ValueError("MIDI 触发时间应非负且严格递增。")
             prev = t
         self.midi_notes = tuple(self.midi_notes)
+        if not isinstance(self.midi_events, (list, tuple)) or len(self.midi_events) > MAX_NOTES:
+            raise ValueError("无效的 MIDI 音符列表。")
+        prev = -1.
+        for event in self.midi_events:
+            if not isinstance(event, (tuple, list)) or len(event) != 4:
+                raise ValueError("每个 MIDI 音符应包括起点、音高、力度和时长。")
+            t, pitch, velocity, duration = event
+            if (type(t) not in (int, float) or not 0 <= t < math.inf or t < prev
+                    or type(pitch) is not int or not 0 <= pitch <= 127
+                    or type(velocity) is not int or not 1 <= velocity <= 127
+                    or type(duration) not in (int, float) or not 0 < duration < math.inf):
+                raise ValueError("请检查音符顺序、音高、力度与时长。")
+            prev = t
+        self.midi_events = tuple(tuple(e) for e in self.midi_events)
+        if self.midi_events:
+            self.midi_notes = tuple(dict.fromkeys(e[0] for e in self.midi_events))
 
     def validate(self, directory: Path | None = None) -> None:
         if (self.theme not in THEMES or self.intensity not in LEVELS or self.align not in ALIGNS or self.font not in FONTS

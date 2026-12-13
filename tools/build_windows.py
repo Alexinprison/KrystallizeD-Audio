@@ -28,11 +28,10 @@ EXE = PRODUCT + ".exe"
 VERSION = __version__.removesuffix(".0")
 DEFAULT = ROOT / "dist" / f"{PRODUCT} {VERSION}"
 TOOLS = ROOT / "tools"
-EXAMPLES = ("Camera.mid", "Remix.json", "free.json", "DrumSketch.json")
+EXAMPLES = ("Camera.mid", "Remix.json", "free.json", "DrumSketch.json", "sugar.json", "noir.json")
 SCREENSHOTS = (
-    "gallery.png", "manual.png", "tempo.png", "studio4.png",
-    "preflight.png", "camera.png", "trigger.png", "template-editor.png",
-    "crop.png", "keyframes.png", "downbeat.png", "monitor.png",
+    "gallery.png", "studio5.png", "tempo.png", "camera.png", "trigger.png",
+    "crop.png", "keyframes.png", "envelope.png", "shake.png", "template-editor.png",
 )
 VIDEO = "Freestyle.mp4"
 QUICKSTART = "快速上手.md"

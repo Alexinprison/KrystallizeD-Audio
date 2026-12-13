@@ -30,18 +30,33 @@ def _timeline(img, box, c, duration, fx, primary, accent):
     ink = ImageDraw.Draw(img,"RGBA")
     eclipse = fx.theme == "eclipse"
     pen = max(1,round(1.6*u))
-    ink.line((l,y,r,y),(*WHITE,85),width=pen)
-    ink.line((l,y,x,y),WHITE if eclipse else primary,width=pen)
-    for j in range(101):
-        xx = round(l+j*width/100)
-        length = 10 if j%10==0 else (5 if j%5==0 else 2)
-        off = 4 if eclipse else -4
-        ink.line((xx,y+off*u,xx,y+(off+math.copysign(length,off))*u),
-                 (*WHITE,158 if j%5==0 else 83),width=max(1,round(u)))
     d = max(2,round(u*(4+c.contact)))
-    for q, opacity in [(2.4,32),(1.7,75),(1,255)]:
-        radius = max(1,int(q*d))
-        ink.ellipse((x-radius,y-radius,x+radius,y+radius),fill=(*WHITE,opacity))
+    if fx.theme == "sugar":
+        # Soft pearls and a mint diamond at the current time.
+        ink.line((l,y,x,y),accent,width=pen)
+        for j in range(49):
+            xx = round(l+j*width/48)
+            radius = max(1,round((3 if j%4==0 else 1.4)*u))
+            ink.ellipse((xx-radius,y-radius,xx+radius,y+radius),fill=(*WHITE,228 if xx<x else 117))
+        for size, color in ((2.4*d, WHITE), (1.55*d, primary)):
+            ink.polygon([(x-size,y),(x,y-size),(x+size,y),(x,y+size)],color)
+    elif fx.theme == "noir":
+        for j in range(105):
+            xx = round(l+j*width/104)
+            ink.line((xx-2*u,y+4*u,xx+2*u,y-4*u),primary if xx<=x else (*WHITE,94),pen)
+        ink.polygon([(x-d,y-3*d),(x+d,y-3*d),(x,y-d)],WHITE)
+    else:
+        ink.line((l,y,r,y),(*WHITE,85),width=pen)
+        ink.line((l,y,x,y),WHITE if eclipse else primary,width=pen)
+        for j in range(101):
+            xx = round(l+j*width/100)
+            length = 10 if j%10==0 else (5 if j%5==0 else 2)
+            off = 4 if eclipse else -4
+            ink.line((xx,y+off*u,xx,y+(off+math.copysign(length,off))*u),
+                     (*WHITE,158 if j%5==0 else 83),width=max(1,round(u)))
+        for q, opacity in [(2.4,32),(1.7,75),(1,255)]:
+            radius = max(1,int(q*d))
+            ink.ellipse((x-radius,y-radius,x+radius,y+radius),fill=(*WHITE,opacity))
     row = t + (53 if eclipse else 47)*u
     _caption(img,l,row,clock(c.t),17*u,mono=True)
     _caption(img,r,row,clock(duration),17*u,(208,217,233),"right",True)
@@ -81,6 +96,14 @@ def _annotation(img,box,fx,primary,tag,title,opacity):
     if not title:
         return
     u = unit
+    if fx.theme=="sugar":
+        draw.rounded_rectangle((l,y-11*u,l+124*u,y+11*u),radius=11*u,fill=WHITE)
+        _caption(img,l+62*u,y,"NOW PLAYING",12*u,(135,49,104),"center")
+        for j in range(3):
+            radius = (4-j)*u
+            x = l+(140+12*j)*u
+            draw.ellipse((x-radius,y-radius,x+radius,y+radius),(*WHITE,234-59*j))
+        return
     for j in range(3):
         x = l+9*j*u
         draw.polygon([(x,y+6*u),(x+6*u,y-6*u),(x+11*u,y-6*u),(x+5*u,y+6*u)],
@@ -103,7 +126,7 @@ def titles(img, boxes, track, c, duration, fx, primary, accent, ring, bpm):
     if script:
         style = replace(fx,font="script",tracking=0.)
     elif fx.theme != "eclipse" and fx.font == "modern":
-        style = replace(fx,font=fx.theme)
+        style = replace(fx,font="voltage" if fx.theme=="noir" else fx.theme)
     else:
         style = fx
     for tag,key in (("TRACK","title"),("ARTIST","artist")):
@@ -120,9 +143,11 @@ def titles(img, boxes, track, c, duration, fx, primary, accent, ring, bpm):
     if "cover" in boxes and not ring:
         l,t,r,b = boxes["cover"]
         u = (r-l)/354
-        if fx.theme=="prism":
-            _caption(img,l,t-37*u,"A L B U M   A R T",11*u,WHITE)
-            size = max(5, round(13*u))
+        if fx.theme in ("prism", "sugar", "noir"):
+            row = t-(44 if fx.theme=="sugar" else 37)*u
+            if fx.theme!="sugar":
+                _caption(img,l,row,"A L B U M   A R T",11*u,WHITE)
+            size = max(5, round((13 if fx.theme=="prism" else 16)*u))
             mask = _info(bpm.label(whole=True), size)
             if bpm.progress < 1:
                 previous = _info(bpm.label(previous=True, whole=True), size)
@@ -132,7 +157,7 @@ def titles(img, boxes, track, c, duration, fx, primary, accent, ring, bpm):
                     board.paste(glyph, (w-glyph.width, (h-glyph.height)//2))
                     return np.asarray(board)
                 mask = Image.fromarray(flip(aligned(previous), aligned(mask), bpm.progress))
-            img.paste(WHITE, (round(r-mask.width), round(t-37*u-mask.height*.5)), mask)
+            img.paste(WHITE, (round(r-mask.width), round(row-mask.height*.5)), mask)
         elif fx.theme=="eclipse":
             _caption(img,l,t-25*u,"ARTWORK",15*u,WHITE)
     return img

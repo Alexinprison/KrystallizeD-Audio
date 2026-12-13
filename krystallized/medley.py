@@ -16,6 +16,7 @@ from .effects import COLOR_CONTROLS
 from .layout import theme_preset
 from .media import Track
 from .render import Renderer, grade
+from .response import BeatProgram
 from .scene_keys import sample
 
 
@@ -56,11 +57,11 @@ def _edits(audio, duration):
         if np.max(before+after) < 1e-4:
             continue
         low_rise = (sub[ix+kick] + sub[ix-kick] - 2*sub[ix]) / kick
-        weight = (.58*audio.beat_strength[ix] + .21*audio.onset[ix] + .20*audio.beat[ix]
+        weight = (.79*audio.beat_strength[ix] + .20*audio.pulse[ix]
                   + .78*abs(after-before) + .65*np.maximum(0, low_rise)
                   - .52*((ix-target)/radius)**2)
         # Prefer the actual attack over a neighbouring sample of the swell.
-        attacks = (audio.beat[ix] | (audio.onset[ix] > .18) | (audio.beat_strength[ix] > .25))
+        attacks = audio.beat_strength[ix] > 0.
         if attacks.any():
             weight[~attacks] = -np.inf
         weight[before+after < 1e-4] = -np.inf
@@ -99,12 +100,13 @@ class Medley:
     """Sample one continuous song clock across scene changes and reverse seeks."""
 
     def __init__(self, analysis: Analysis, track: Track, size: tuple[int, int],
-                 duration: float | None = None, *, camera=None):
+                 duration: float | None = None, *, camera=None, response=None):
         self.audio = analysis
         self.track = track
         self.size = size
         self.duration = min(duration or analysis.duration, analysis.duration)
-        self.cuts = _edits(analysis, self.duration)
+        cues = BeatProgram(analysis, camera).view if camera is not None else analysis
+        self.cuts = _edits(cues, self.duration)
         self.shots = tuple(_THEMES[i % len(_THEMES)] for i in range(len(self.cuts)+1))
         self.beat = min(.6, 60/analysis.bpm) if analysis.bpm > 0 else .5
         self.renderers = {}
@@ -121,7 +123,9 @@ class Medley:
                 # each theme's own pulse, shake and lighting presets intact.
                 layout.fx.push = camera.amount("push")
                 layout.fx.push_decay = camera_decay(camera)
-                for attr in ("camera_mode", "beat_source", "push_smoothing",
+                if response is not None:
+                    layout.response = response
+                for attr in ("beat_source", "sync_division", "audio_source", "midi_events", "push_smoothing",
                              "midi_notes", "midi_name", "midi_offset",
                              "push_attack", "push_sustain", "push_curve", "push_threshold"):
                     setattr(layout.fx, attr, getattr(camera, attr))

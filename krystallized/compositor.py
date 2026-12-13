@@ -46,7 +46,8 @@ def modulate(layer,aa,i,t,pulse,fx=None):
         return layer
     data=aa.spectrum[i]
     drive=layer.driver
-    if drive == "level" or (drive == "drums" and layer.target == "scale"):
+    if drive == "level" or (drive == "drums" and (
+            layer.target == "scale" or fx is not None and fx.beat_source == "audio")):
         value = drum_amplitude(aa, fx or Effects(), t, independent=drive=="drums") or 0.
     elif drive in ("downbeat", "onset"):
         events = getattr(aa, drive, None)
@@ -54,7 +55,7 @@ def modulate(layer,aa,i,t,pulse,fx=None):
         value = max((float(events[i-j]) * (1-j/4) for j in range(min(i+1, 4))),
                     default=0.) if events is not None else 0.
     elif drive=="drums":
-        value=float(aa.drum_pulse[i]) if aa.drum_pulse is not None else pulse
+        value=float(aa.drum_pulse[i]) if aa.drum_pulse is not None else 0.
     elif drive=="clock":
         value=.5-.5*math.cos(t*1.07)
     elif drive=="mid":

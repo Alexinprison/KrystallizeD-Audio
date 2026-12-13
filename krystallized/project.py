@@ -83,7 +83,7 @@ class Project:
             if not self.track.cover:
                 for key in ("prism", "voltage", "eclipse"):
                     theme_art(key)
-            views = [Medley(self.analysis, self.track, size, duration, camera=layout.fx) for _ in range(workers)]
+            views = [Medley(self.analysis, self.track, size, duration, camera=layout.fx, response=layout.response) for _ in range(workers)]
         else:
             views = [Renderer(self.analysis, self.track, layout, size, duration) for _ in range(workers)]
         try:

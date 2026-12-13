@@ -1,21 +1,20 @@
 """Non-destructive tempo map and drum track controls for the desktop editor."""
 from __future__ import annotations
 
+from dataclasses import replace
 import math
 from statistics import median
 from time import monotonic
 
-import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QLineEdit, QScrollArea, QSizePolicy, QWidget,
-)
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QCheckBox, QDialog, QLineEdit, QScrollArea, QWidget
 
-from .rhythm import BeatSettings, Segment
+from .rhythm import Segment
 from .studio_controls import Readout
 from .studio_widgets import (
-    ACCENT, INK, MONO, MUTED, TEXT, Choice, Segments, Trackbar, button, font, label, layout, row, rule,
+    ACCENT, INK, MONO, MUTED, TEXT, Choice, Segments, Timeline, Trackbar, button, font,
+    label, layout, row, rule,
 )
 
 
@@ -45,72 +44,24 @@ def _read(field):
         return None
 
 
-class _SongStrip(QWidget):
+class _SongStrip(Timeline):
     """Song overview with a local editing cursor. Cancel leaves playback unchanged."""
     moved = Signal(float)
 
     def __init__(self, host):
         super().__init__()
-        self.duration = host.duration
+        self.setFixedHeight(82)
+        self.load(host.raw_analysis)
         self.position = host.position
-        self.marks = ()
-        self.setFixedHeight(55)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("点击或拖动定位，再用「取光标」写入该段第一拍。上方橙色短线是变速点。")
-        analysis = host.raw_analysis
-        rms = (np.zeros(1) if analysis.wave.strides[0] == 0 else
-               np.maximum(analysis.rms, np.abs(analysis.wave).max(axis=1)*.72))
-        length = min(len(rms), 192)
-        edges = np.linspace(0, len(rms), length, endpoint=False).astype(int)
-        peaks = np.maximum.reduceat(rms, edges)
-        self.values = peaks/max(.0001, float(peaks.max()))
-        self.beats = np.flatnonzero(analysis.beat)/analysis.fps
-
-    def paintEvent(self, event):
-        width = self.width()-20
-        if width <= 0:
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#15232f"))
-        p.drawRoundedRect(QRectF(self.rect()), 7, 7)
-        if len(self.beats) < width/4:
-            p.setPen(QPen(QColor("#2b4050")))
-            for t in self.beats:
-                x = 10+width*t/self.duration
-                p.drawLine(QPointF(x, 6), QPointF(x, 49))
-        p.setPen(Qt.PenStyle.NoPen)
-        grad = QLinearGradient(0, 0, width, 0)
-        grad.setColorAt(0, QColor("#55d4b9"))
-        grad.setColorAt(.5, QColor("#63c4ee"))
-        grad.setColorAt(1, QColor("#ad8bf6"))
-        p.setBrush(grad)
-        size = width/len(self.values)
-        for i, level in enumerate(self.values):
-            h = max(1., float(level)*18)
-            p.drawRoundedRect(QRectF(10+i*size, 28-h, max(1, size-.9), 2*h), 1, 1)
-        for t in self.marks:
-            x = 10+width*t/self.duration
-            p.fillRect(QRectF(x-.6, 6, 1.2, 43), QColor("#99ffca81"))
-            p.fillRect(QRectF(x-2, 3, 4, 7), QColor("#ffca81"))
-        x = 10+width*self.position/self.duration
-        p.fillRect(QRectF(x-.8, 5, 1.6, 45), QColor(ACCENT))
-        p.setBrush(QColor(ACCENT))
-        p.drawPolygon(QPolygonF([QPointF(x-5, 2), QPointF(x+5, 2), QPointF(x, 10)]))
-        p.end()
+        if hasattr(host, "timeline"):
+            self.set_window(host.timeline.start, host.timeline.span)
+            self.reveal(self.position)
+        self.scrub.connect(self.seek)
 
     def seek(self, value):
         self.position = max(0., min(self.duration, value))
+        self.reveal(self.position)
         self.moved.emit(self.position)
-        self.update()
-
-    def mousePressEvent(self, event):
-        self.seek((event.position().x()-10)*self.duration/max(1, self.width()-20))
-
-    def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.MouseButton.LeftButton:
-            self.mousePressEvent(event)
 
 
 class _SegmentRow(QWidget):
@@ -181,6 +132,8 @@ class _DrumSwitch(QCheckBox):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(.55)
         on = self.isChecked()
         mid = self.height()/2
         p.setPen(Qt.PenStyle.NoPen)
@@ -197,20 +150,18 @@ class _DrumSwitch(QCheckBox):
 
 
 class TempoDialog(QDialog):
-    """Collect actions and settings. The main window runs separation and audio I/O."""
+    """Collect actions and settings. The main window handles audio I/O."""
     def __init__(self, host):
         super().__init__(host)
         self.host = host
         self.action = "apply"
-        self.method = "fast"
         self.settings = host.beats
         self.rows = []
         self.mode = host.beats.mode
         self.setWindowTitle("节奏与鼓组")
         self.setMinimumWidth(555)
         screen = self.screen().availableGeometry()
-        preferred = 713 if host.drum_path else 662
-        self.resize(610, min(preferred, max(390, screen.height()-85)))
+        self.resize(610, min(705, max(390, screen.height()-85)))
         root = layout(self, pad=(20, 16, 20, 15), gap=11)
         top = row()
         top.addWidget(label("节奏与鼓组", INK, 18, 700))
@@ -228,7 +179,7 @@ class TempoDialog(QDialog):
         body = QWidget()
         area.setWidget(body)
         root.addWidget(area, 1)
-        box = layout(body, pad=(1, 2, 8, 2), gap=9)
+        box = layout(body, pad=(1, 2, 8, 2), gap=7)
         self.modes = Segments({"auto":"自动分析", "manual":"手动 BPM 与分段变速"}, self.select)
         box.addWidget(self.modes)
         self.strip = _SongStrip(host)
@@ -242,6 +193,25 @@ class TempoDialog(QDialog):
         line.addStretch()
         line.addWidget(button("回到播放头", lambda: self.strip.seek(host.position), "reset", height=24, size=13))
         box.addLayout(line)
+        meter_line = row(gap=6)
+        meter_line.addWidget(label("拍号", INK, 13, 600))
+        meter_line.addSpacing(4)
+        self.meter = Choice({n: str(n) for n in range(2, 13)}, lambda _: None)
+        self.meter.select(host.beats.beats_per_bar)
+        self.meter.setAccessibleName("每小节拍数")
+        self.meter.setToolTip("每小节有几拍")
+        self.meter.setFixedSize(58, 27)
+        meter_line.addWidget(self.meter)
+        meter_line.addWidget(label("/", MUTED, 14))
+        self.beat_unit = Choice({n: str(n) for n in (2, 4, 8, 16)}, lambda _: None)
+        self.beat_unit.select(host.beats.beat_unit)
+        self.beat_unit.setAccessibleName("拍号分母")
+        self.beat_unit.setToolTip("一拍的音符时值。例如 6/8 表示每小节有六个八分音符。")
+        self.beat_unit.setFixedSize(58, 27)
+        meter_line.addWidget(self.beat_unit)
+        meter_line.addStretch()
+        meter_line.addWidget(label("用于小节划分和 MIDI 网格。BPM 按四分音符计。", MUTED, 11))
+        box.addLayout(meter_line)
         self.manual = QWidget()
         detail = layout(self.manual, gap=6)
         fields = row(gap=6)
@@ -252,13 +222,6 @@ class TempoDialog(QDialog):
         fields.addWidget(at)
         fields.addWidget(label("速度 BPM", MUTED, 11))
         fields.addStretch()
-        fields.addWidget(label("每小节", MUTED, 11))
-        self.meter = Choice({n: f"{n} 拍" for n in range(2, 13)}, lambda _: None)
-        self.meter.select(host.beats.beats_per_bar)
-        self.meter.setAccessibleName("每小节拍数")
-        self.meter.setToolTip("每段从第一拍开始，按此拍数标记小节下拍。")
-        self.meter.setFixedSize(75, 25)
-        fields.addWidget(self.meter)
         fields.addWidget(button("＋ 添加变速点", self.add_at_cursor, tip="按上方光标所在时间添加一段", height=25))
         detail.addLayout(fields)
         self.list_area = QScrollArea()
@@ -300,30 +263,33 @@ class TempoDialog(QDialog):
         box.addSpacing(3)
         box.addWidget(rule())
         drums = row(gap=8)
-        self.drums = _DrumSwitch("跟随鼓组")
-        self.drums.setChecked(host.beats.drums)
+        ready = host.drum_path is not None
+        self.drums = _DrumSwitch("频谱跟随鼓轨")
+        self.drums.setEnabled(ready)
+        self.drums.setChecked(ready and host.beats.drums)
         self.drums.setFont(font(13, 600))
-        self.drums.setFixedSize(109, 22)
+        self.drums.setFixedSize(137, 22)
         self.drums.setCursor(Qt.CursorShape.PointingHandCursor)
         drums.addWidget(self.drums)
         drums.addStretch()
-        ready = host.drum_path is not None
         source = host.drum_name or ("鼓轨已就绪" if ready else "尚未载入")
         origin = label("", ACCENT if ready else MUTED, 11)
         origin.setText(origin.fontMetrics().elidedText(source, Qt.TextElideMode.ElideMiddle, 306))
         origin.setToolTip(source)
         drums.addWidget(origin)
         box.addLayout(drums)
-        self.hint = label("", MUTED, 12)
+        hint = ("开启后，频谱和波形跟随鼓轨。音频模式可单独选择响度来源，成片保留原曲。"
+                if ready else "导入与原曲对齐的鼓轨后，可单独试听或用于频谱和音频模式。成片保留原曲。")
+        self.hint = label(hint, MUTED, 12)
         self.hint.setWordWrap(True)
         box.addWidget(self.hint)
         self.actions = {}
         tray = row(gap=8)
-        self.methods = Choice({"fast":"快速分离", "studio":"精细分离（自备）"}, self._method)
-        self.methods.setToolTip("快速分离无需鼓组模型。精细分离需自备有权使用的本地 ONNX 模型。")
-        tray.addWidget(self.methods, 1)
-        for key, text, glyph in [("separate", "重新分离" if ready else "分离鼓组", "wave"),
-                                 ("import", "导入已有鼓轨", "import")]:
+        commands = [("import", "导入已有鼓轨", "import")]
+        if ready:
+            commands.extend([("listen", "试听鼓轨", "play"), ("original", "试听原曲", "wave"),
+                             ("export", "导出鼓轨 WAV", "export")])
+        for key, text, glyph in commands:
             cmd = button(text, lambda k=key: self.finish(k), glyph, kind="quiet", height=32, size=15)
             self.actions[key] = cmd
             tray.addWidget(cmd, 1)
@@ -337,14 +303,6 @@ class TempoDialog(QDialog):
         align.addStretch()
         align.addWidget(label("正值延后鼓轨，负值提前", MUTED, 11))
         box.addLayout(align)
-        if ready:
-            tray = row(gap=8)
-            for key, text, glyph in [("listen", "试听鼓组", "play"), ("original", "试听原曲", "wave"),
-                                     ("export", "导出鼓组 WAV", "export")]:
-                cmd = button(text, lambda k=key: self.finish(k), glyph, kind="quiet", height=32, size=15)
-                self.actions[key] = cmd
-                tray.addWidget(cmd, 1)
-            box.addLayout(tray)
         box.addStretch()
         root.addWidget(rule())
         bottom = row(gap=8)
@@ -358,9 +316,6 @@ class TempoDialog(QDialog):
             self.add_segment(point)
         self.select(self.mode)
 
-    def _method(self, method):
-        self.method = method
-
     def _cursor(self, position):
         self.clock.setText(_time(position))
 
@@ -373,15 +328,14 @@ class TempoDialog(QDialog):
         manual = mode == "manual"
         self.manual.setVisible(manual)
         self.auto_hint.setVisible(not manual)
-        self.hint.setText(("频谱和波形跟随鼓轨，节拍按上方 BPM 设置。" if manual else
-                           "使用分离出的鼓轨分析节拍、频谱和波形。") +
-                          "可导入已有鼓轨或分离原曲。成片保留原曲音频。")
         self._mark()
 
     def _mark(self):
-        points = [_read(r.start) for r in self.rows] if self.mode == "manual" else []
-        self.strip.marks = [v for v in points if v is not None and 0 <= v < self.host.duration]
-        self.strip.update()
+        if self.mode == "manual":
+            points = [_read(r.start) for r in self.rows]
+            self.strip.set_events("tempo", [v for v in points if v is not None and 0 <= v < self.host.duration])
+        else:
+            self.strip.set_events("sync", self.strip.beats)
 
     def _refresh(self):
         for i, segment in enumerate(self.rows, 1):
@@ -433,8 +387,6 @@ class TempoDialog(QDialog):
 
     def finish(self, action):
         self.action = action
-        if action in ("separate", "import"):
-            self.drums.setChecked(True)
         self.accept()
 
     def accept(self):
@@ -465,10 +417,9 @@ class TempoDialog(QDialog):
             self.drum_offset.setFocus()
             self.drum_offset.selectAll()
             return
-        self.method = self.methods.currentData()
         points.sort(key=lambda item: item.start)
-        self.settings = BeatSettings(mode=self.mode, offset=float(self.shift.value()),
-                                     beats_per_bar=self.meter.currentData(),
-                                     segments=points, drums=self.drums.isChecked(),
-                                     drum_offset=round(offset*1000), hits=self.host.beats.hits)
+        self.settings = replace(self.host.beats, mode=self.mode, offset=float(self.shift.value()),
+                                beats_per_bar=self.meter.currentData(), beat_unit=self.beat_unit.currentData(),
+                                segments=points, drums=self.drums.isEnabled() and self.drums.isChecked(),
+                                drum_offset=round(offset*1000), hits=[])
         super().accept()

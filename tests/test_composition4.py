@@ -15,7 +15,7 @@ from krystallized.compositor import Compositor, _demo_features, modulate
 from krystallized.gallery import store_look
 from krystallized.layout import load_layout, save_layout, theme_preset
 from krystallized.media import Track
-from krystallized.preflight import _empty
+from krystallized.analysis import empty_analysis as _empty
 from krystallized.rhythm import BeatSettings, Segment, settings_from, timed_analysis
 
 
@@ -125,17 +125,17 @@ class TempoTests(unittest.TestCase):
         raw=_empty(2.)
         settings=BeatSettings("auto",50,[],True,-100,[(.25,"kick",.88),(.25,"hat",.5),(.75,"snare",.33)])
         loaded=settings_from(json.loads(json.dumps(asdict(settings))))
+        from krystallized.rhythm import legacy_triggers
+        from krystallized.camera_curve import events
+        from krystallized.effects import Effects
+        fx = Effects(beat_source="trigger", midi_events=legacy_triggers(loaded))
         features=timed_analysis(raw,loaded,raw)
-        np.testing.assert_allclose(features.beat_times,[.20,.7])
-        self.assertEqual(float(features.drum_pulse[9]), 0.)
-        self.assertAlmostEqual(float(features.drum_pulse[12]),.88)
-        self.assertAlmostEqual(float(features.beat_strength[12]),.88)
-        independent=timed_analysis(raw,replace(settings,drums=False),raw)
-        self.assertFalse(independent.beat.any())
-        layer=make("cover","disc",driver="drums",target="opacity",opacity=.5,amount=.5)
-        self.assertAlmostEqual(modulate(layer,independent,12,.20,0.).opacity,.94)
-        # A hand-drawn event without measured PCM should not pulse the zoom.
-        self.assertEqual(modulate(replace(layer,target="scale"),independent,12,.20,1.).scale,1.)
+        times, velocities = events(features, fx)
+        np.testing.assert_allclose(times, [.20,.7])
+        np.testing.assert_allclose(velocities, [round(.88*127)/127, round(.33*127)/127])
+        self.assertFalse(features.beat.any())
+        self.assertFalse(features.drum_pulse.any())
+        self.assertFalse(features.onset.any())
         self.assertIsNone(raw.drum_pulse)
         with self.assertRaises(ValueError):
             settings_from({"mode":"auto","hits":[[.1,"unknown",.6]]})

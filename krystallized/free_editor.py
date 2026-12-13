@@ -290,7 +290,7 @@ class LayerCommands:
                 self.choose_image(kind=value)
                 return
         if key=="driver" and value=="drums" and self.drum_path is None:
-            self.notify("还没有鼓轨。请在下方「鼓轨」菜单中导入或分离，当前暂用重拍。")
+            self.notify("请在下方「鼓轨」菜单中选择「导入已有鼓轨」。")
         self.remember((item.uid,key) if coalesce else None)
         if key in POSE and item.keys:
             self.set_pose({key:value})

@@ -262,8 +262,8 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.refresh.timeout.connect(self._render)
         self.build()
         self.bind()
+        self.timeline.load(self.song.analysis, reset=True)
         self.sync()
-        self.timeline.load(self.song.analysis)
 
     @property
     def duration(self):
@@ -364,7 +364,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.loop = button("", self.switch_loop, "repeat", "循环播放", height=30)
         self.loop.setCheckable(True)
         trailing.addWidget(self.loop)
-        self.drums_button=button("鼓轨  ▾",self.drum_menu,tip="分离、导入和试听鼓组  ·  预分析",kind="quiet",height=29)
+        self.drums_button=button("鼓轨  ▾",self.drum_menu,tip="节拍图、MIDI、导入和试听鼓轨  ·  Ctrl+M",kind="quiet",height=29)
         trailing.addWidget(self.drums_button)
         self.bpm = TempoButton(self.edit_tempo)
         self.bpm.setFont(font(11,600,name=MONO))
@@ -404,6 +404,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         titles.addStretch()
         info.addWidget(button("", self.edit_info, "pencil", "编辑曲目信息", height=29, size=16, color=MUTED))
         self.timeline = Timeline()
+        self.timeline.markerEdited.connect(self.edit_marker)
         self.timeline.started.connect(self.start_drag)
         self.timeline.scrub.connect(self.jump)
         self.timeline.finished.connect(self.end_drag)
@@ -522,11 +523,14 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
 
     def snapshot(self):
         # MIDI times are immutable. Reuse them across snapshots taken each frame.
-        notes = self.scene.fx.midi_notes
-        return copy.deepcopy(self.scene, {id(notes): notes}), replace(self.song.track)
+        fx = self.scene.fx
+        return copy.deepcopy(self.scene, {id(data): data for data in (fx.midi_notes, fx.midi_events)}), replace(self.song.track)
 
     def history_entry(self):
-        return (*self.snapshot(), self.template, self.selected)
+        # Song edits are immutable lists. Do not revive an obsolete stem path
+        # or offset when undoing a template change.
+        edits = (self.beats.onset_add, self.beats.onset_remove, self.beats.beats_per_bar, self.beats.beat_unit)
+        return (*self.snapshot(), self.template, self.selected, edits)
 
     def remember(self, key=None):
         previous, at = self.merge
@@ -546,7 +550,12 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         if source:
             target.append(self.history_entry())
             guides = self.scene.fx.safe_area_debug
-            self.scene, self.song.track, self.template, self.selected = source.pop()
+            self.scene, self.song.track, self.template, self.selected, edits = source.pop()
+            added, removed, beats, unit = edits
+            restored = replace(self.beats, onset_add=added, onset_remove=removed,
+                               beats_per_bar=beats, beat_unit=unit)
+            if restored != self.beats:
+                self.set_beats(restored)
             self.scene.fx.safe_area_debug = guides
             self.merge = (None, 0)
             self.sync()
@@ -639,6 +648,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             self.inspector.sync_values()
         if hasattr(self, "scene_inspector") and self.scene_inspector.isVisible():
             self.scene_inspector.sync_values()
+        self.sync_response_timeline()
         self.tempo_label()
         self.clock.setText(timecode(self.position))
         self.timeline.position = self.position
@@ -708,6 +718,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         was = self.playing
         self.pause()
         self.position = min(self.duration, max(0., seconds))
+        self.timeline.reveal(self.position)
         self.cued = False
         self.redraw()
         if was and self.position < self.duration:
@@ -865,11 +876,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         song = replace(self.song, track=replace(self.song.track))
         limit = float(self.seconds) if self.seconds else None
         profile, audio, medley = self.profile, self.audio_mode, self.medley
-        def finished(raw):
-            if raw is not None:
-                self.raw_analysis=raw
-                self.lazy=False
-                self.set_beats(self.beats)
+        def finished(_):
             box = QMessageBox(self)
             box.setWindowTitle("导出完成")
             box.setTextFormat(Qt.TextFormat.PlainText)

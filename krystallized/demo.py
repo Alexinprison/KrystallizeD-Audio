@@ -144,7 +144,7 @@ def load_demo(folder: Path):
     raw, stem = demo_features()
     project = Project(MUSIC, read_track(MUSIC, ffmpeg), raw, ffmpeg)
     settings = BeatSettings(mode="manual", segments=[Segment(FIRST_BEAT, BPM)],
-                            drums=True, drum_offset=DRUM_OFFSET)
+                            drums=False, drum_offset=DRUM_OFFSET)
     aligned = folder / "demo" / "aligned.wav"
     prepare_stem(DRUMS, aligned, ffmpeg, raw.duration, DRUM_OFFSET)
     return project, aligned, stem, settings

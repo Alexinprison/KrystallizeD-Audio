@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "krystallized-audio"
-version = "4.4.0"
+version = "5.0.0"
 description = "Audio-reactive MP4 visualizer and desktop editor"
 readme = "README.md"
 requires-python = ">=3.10"

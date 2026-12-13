@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
 )
 
 from .layout import MODES, PALETTES
-from .rhythm import BEAT_SOURCES
+from .rhythm import AUDIO_SOURCES, BEAT_SOURCES
+from .beat_grid import DIVISIONS
 from .effects import COLOR_CONTROLS, SCENE_RANGES, Effects, ALIGNS, BACKGROUNDS, EDGE_STYLES, FONTS, LEVELS
 from .scene_keys import locate, record, sample, sample_scene
 from .studio_widgets import (
@@ -190,14 +191,14 @@ class SceneInspector(QFrame):
         self.pages = QStackedWidget()
         box.addWidget(self.pages, 1)
         page = self.page()
+        self.section(page, "整体强度")
+        self.choice(page, "intensity", LEVELS, segments=True)
+        self.build_response(page)
+        self.group_controls(page, ["response"])
         self.group(page, "全局调色", COLOR_CONTROLS)
         tip = label("点菱形添加首帧，换个时间调节同一参数即可自动添加关键帧。", MUTED, 11)
         tip.setWordWrap(True)
         page.addWidget(tip)
-        self.section(page, "整体强度")
-        self.choice(page, "intensity", LEVELS, segments=True)
-        self.choice(page, "beat_source", BEAT_SOURCES, "节拍判定")
-        self.group_controls(page, ["response"])
         native = self.native_section(page)
         self.group(native, "节拍冲击", ["impact", "dispersion", "director", "depth"])
         self.section(native, "频谱样式")
@@ -224,9 +225,9 @@ class SceneInspector(QFrame):
         page.addStretch()
         page = self.page()
         self.group(page, "镜头运动", ["push", "blur", "shutter", "decay"])
-        page.addWidget(button("鼓轨 · 镜头推进曲线", host.edit_camera, kind="quiet", height=31))
+        page.addWidget(button("编辑当前节拍响应", host.edit_camera, kind="quiet", height=31))
+        self.group(page, "镜头抖动", ["shake", "shake_period"])
         native = self.native_section(page)
-        self.group(native, "镜头抖动", ["shake", "shake_period"])
         self.group(native, "音乐响应", ["cover_motion", "bass_scale", "peaks", "trails",
                                        "hold", "trail_time"])
         page.addStretch()
@@ -253,6 +254,66 @@ class SceneInspector(QFrame):
         page.addStretch()
         self.build_keys(box)
         self.select(0)
+
+    def build_response(self, page):
+        host = self.host
+        page.addWidget(rule())
+        header = row()
+        header.addWidget(label("节拍判定", INK, 13, 600))
+        header.addStretch()
+        self.mode_diamond = button("", lambda: self.keyframe("toggle", "beat_source"),
+                                   "key", height=23, size=14, color=MUTED)
+        self.mode_diamond.setAccessibleName("节拍判定关键帧")
+        header.addWidget(self.mode_diamond)
+        page.addLayout(header)
+        self.choices["beat_source"] = Segments(BEAT_SOURCES, self.change_source)
+        page.addWidget(self.choices["beat_source"])
+        self.sync_row, self.audio_row = QWidget(), QWidget()
+        page.addWidget(self.sync_row)
+        page.addWidget(self.audio_row)
+        sync = layout(self.sync_row, gap=6)
+        self.choice(sync, "sync_division", {**{d: d for d in DIVISIONS}, "bar": "每小节"}, "同步时值")
+        sync.addWidget(button("设置 BPM 与拍号", host.edit_tempo, kind="quiet", height=28))
+        audio = layout(self.audio_row, gap=6)
+        self.choice(audio, "audio_source", AUDIO_SOURCES, "响度来源")
+        audio.addWidget(button("导入已有鼓轨", host.import_drum_file, kind="quiet", height=28))
+        self.mode_hint = label("", MUTED, 11)
+        self.mode_hint.setWordWrap(True)
+        page.addWidget(self.mode_hint)
+        self.edit_midi = button("导入或编辑 MIDI", host.edit_trigger, kind="quiet", height=30)
+        page.addWidget(self.edit_midi)
+        self.edit_response = button("编辑节拍包络", host.edit_camera, kind="quiet", height=30)
+        page.addWidget(self.edit_response)
+
+    def change_source(self, value):
+        self.focus_key("beat_source")
+        self.host.set_value("beat_source", value)
+
+    def show_response(self, fx):
+        host = self.host
+        mode = fx.beat_source
+        points = fx.scene_keys.get("beat_source", [])
+        current = locate(points, host.position, host.duration)[1]
+        self.mode_diamond.setIcon(icon("keyed" if current else "key", ACCENT if points else MUTED, 14))
+        self.mode_diamond.setToolTip("删除当前关键帧" if current else "添加首帧后，在其他时间切换模式即可自动记录")
+        self.choices["beat_source"].select(mode)
+        self.sync_row.setVisible(mode == "sync")
+        self.audio_row.setVisible(mode == "audio")
+        self.edit_midi.setVisible(mode == "trigger")
+        self.edit_response.setText("编辑响度响应曲线" if mode == "audio" else "编辑节拍包络")
+        self.edit_response.setToolTip(self.edit_response.text())
+        if mode == "auto":
+            hint = "双击波形添加起音标记，右键点击标记删除。"
+        elif mode == "audio":
+            source = "原曲" if fx.audio_source == "mix" else ("鼓轨" if host.drum_path else "原曲（未导入鼓轨）")
+            hint = f"当前使用{source}，连续映射响度。"
+        elif mode == "trigger":
+            hint = f"{len(fx.midi_events or fx.midi_notes)} 个音符 · 力度控制响应幅度"
+        elif host.song.analysis.bpm:
+            hint = "跟随歌曲速度，变速段从段首重新起拍。"
+        else:
+            hint = "未检测到稳定速度，请手动设置 BPM。"
+        self.mode_hint.setText(hint)
 
     def native_section(self, page):
         widget = QWidget()
@@ -390,9 +451,11 @@ class SceneInspector(QFrame):
         visible = [k for k, c in self.controls.items()
                    if page.isAncestorOf(c.slider) and c.slider.isVisibleTo(page)]
         tracks = self.host.scene.fx.scene_keys
+        if self.pages.currentIndex() == 0:
+            visible.append("beat_source")
         self.key_choice.clear()
         for key in visible:
-            self.key_choice.addItem(SCENE_RANGES[key][0], key)
+            self.key_choice.addItem("节拍判定" if key == "beat_source" else SCENE_RANGES[key][0], key)
         if self.active_key not in visible:
             self.active_key = next((k for k in visible if k in tracks), visible[0])
         self.key_choice.select(self.active_key)
@@ -414,7 +477,10 @@ class SceneInspector(QFrame):
         host = self.host
         tracks = host.scene.fx.scene_keys
         scene = sample_scene(host.scene, host.position / host.duration)
+        self.show_response(scene.fx)
         for key in (self.controls if full else tracks):
+            if key == "beat_source":
+                continue
             control = self.controls[key]
             if not (control.text.hasFocus() and control.text.isModified()):
                 control.display(scene.response if key == "response" else getattr(scene.fx, key))

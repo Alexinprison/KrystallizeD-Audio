@@ -36,15 +36,15 @@ def main():
         layout.composition=[make("shape","rect",opacity=0.,amount=1.,driver="kick",target="opacity",
                                  color="#FFFFFF",color2="#FFFFFF",glow=0.)]
         original=project.analysis
-        for key in ('manual','drums'):
-            print(key,'127 -> 173 -> 113 BPM')
-            if key=="manual":
-                settings=BeatSettings('manual',segments=[Segment(.137,127),Segment(2.499,173),Segment(4.5799,113)])
-                project.analysis=timed_analysis(original,settings)
-            else:
-                settings=BeatSettings(drums=True)
-                project.analysis=timed_analysis(original,settings,original)
-                layout.composition[0].driver='drums'
+        settings = BeatSettings('manual', segments=[Segment(.137,127), Segment(2.499,173), Segment(4.5799,113)])
+        # Use the isolated synthetic track as the audio source. Disabling
+        # smoothing keeps the level peak tied to its actual analysis window.
+        project.analysis = timed_analysis(original, settings, original)
+        layout.fx.push_smoothing = 0.
+        layout.fx.midi_events = tuple((float(t), 36, 127, .08) for t in times)
+        for key in ("auto", "sync", "audio", "trigger"):
+            print(key, '127 -> 173 -> 113 BPM')
+            layout.fx.beat_source = key
             path=src.with_suffix(".mp4")
             project.export(path,layout,'final',audio_mode="alac")
             args=[project.ffmpeg,'-v','error','-xerror','-nostdin','-i',path]

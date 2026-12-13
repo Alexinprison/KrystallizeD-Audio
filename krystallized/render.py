@@ -9,13 +9,14 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from .analysis import Analysis
-from .rhythm import beat_view
+from .response import BeatProgram
 from .artwork import landscape, theme_art
 from .concert import Stage
 from .layout import Layout
 from .media import Track
 from .scene import Scene
 from .scene_keys import sample_scene
+from .stage_accents import EXTRA_COLORS
 from .typography import clock, draw_type  # clock is also used by the desktop transport
 
 # shadow, highlight, left accent, right accent
@@ -23,6 +24,7 @@ _COLORS = {
     "dusk": ((14, 12, 34), (64, 32, 81), (142, 131, 255), (255, 159, 188)),
     "lagoon": ((3, 18, 37), (9, 65, 81), (89, 245, 228), (126, 165, 255)),
     "ember": ((28, 14, 26), (88, 33, 46), (255, 119, 143), (255, 202, 122)),
+    **EXTRA_COLORS,
 }
 _ANGLES = math.pi * (np.arange(128)+.5) / 64 + math.pi/2
 _DIRECTIONS = np.stack([np.cos(_ANGLES), np.sin(_ANGLES)], axis=1)
@@ -32,32 +34,6 @@ _DIRECTIONS = np.stack([np.cos(_ANGLES), np.sin(_ANGLES)], axis=1)
 def _gradient(palette):
     _, _, left, right = _COLORS[palette]
     return [tuple(color) for color in np.linspace(left, right, 64).astype(int).tolist()]
-
-
-def _impulse_curve(fps, decay):
-    attack = min(.045, .35 * decay)
-    age = np.arange(math.ceil(decay * fps)) / fps
-    phase = np.where(age < attack, 1-age/attack, (age-attack)/(decay-attack))
-    return .5 + .5 * np.cos(phase * math.pi)
-
-
-def _impulses(strength, fps, decay):
-    """Smooth attack, then a raised cosine release. Overlapping hits never sum."""
-    curve = _impulse_curve(fps, decay)
-    envelope = np.zeros_like(strength)
-    for offset, level in enumerate(curve[:len(strength)]):
-        np.maximum(envelope[offset:], strength[:len(strength)-offset] * float(level),
-                   out=envelope[offset:])
-    return envelope
-
-
-def _pulse_at(strength, curve, index):
-    """Exactly one sample of _impulses, with implicit zero padding at the end."""
-    stop = min(index+1, len(strength))
-    start = max(0, index+1-len(curve))
-    values = strength[start:stop][::-1]
-    first = index+1-stop
-    return np.max(values * curve[first:first+len(values)], initial=0.)
 
 
 def _history(spectrum, index, fps, fx):
@@ -114,14 +90,14 @@ class Renderer:
 
     def __init__(self, analysis: Analysis, track: Track, layout: Layout,
                  size: tuple[int, int], duration: float | None = None):
-        self._original_audio = self.audio = analysis
-        self._beat_source = "hybrid"
+        self.program = BeatProgram(analysis, layout.fx)
+        self.audio = self.program.view
         self.track = track
-        self.layout = layout
+        self._base = self.layout = layout
         self.size = size
         self.duration = min(duration or analysis.duration, analysis.duration)
         self.scene = Scene(size, analysis)
-        self._cover_key = self._decay = self._stage = self._mix = None
+        self._cover_key = self._stage = self._mix = None
         self._drift = np.cumsum(analysis.bass, dtype=np.float64) / analysis.fps
 
     def close(self):
@@ -188,19 +164,11 @@ class Renderer:
         cv2.add(roi, rgb, dst=roi)
 
     def _envelope(self, seconds):
-        aa = self.audio
-        position = min(len(aa.bass)-1, max(0., seconds * aa.fps))
-        left = int(position)
-        right = min(left + 1, len(aa.bass)-1)
-        def lerp(a, b):
-            value = a + (b - a) * (position - left)
-            return min(1., float(value) * self.layout.response)
-        if self._pulse is None:
-            a = _pulse_at(aa.beat_strength, self._curve, left + self._shift)
-            b = _pulse_at(aa.beat_strength, self._curve, right + self._shift)
-        else:
-            a, b = self._pulse[left], self._pulse[right]
-        return lerp(aa.bass[left], aa.bass[right]), lerp(a, b)
+        scene = sample_scene(self._base, seconds / self.audio.duration)
+        pulse = min(1., self.program.at(seconds, scene.fx) * scene.response)
+        # The legacy scale and lighting paths both consume the same control.
+        # Independent bass/spectrum layers still read the unmodified FFT data.
+        return pulse, pulse
 
     def frame(self, seconds: float) -> Image.Image:
         seconds = max(0., min(self.duration, seconds))
@@ -220,24 +188,6 @@ class Renderer:
         aa, layout = self.audio, self.layout
         fx = layout.fx
         index = min(len(aa.rms)-1, int(seconds * aa.fps + 1e-6))
-        if self._beat_source != fx.beat_source:
-            self._beat_source = fx.beat_source
-            aa = self.audio = beat_view(self._original_audio, fx.beat_source)
-            self.close()
-            self._decay = self._stage = self._mix = None
-        if "decay" in fx.scene_keys:
-            # The release time can change every frame. Sample just its local
-            # support (at most 72 bins at 60 Hz), including shutter subframes.
-            self._pulse = self._decay = None
-            self._shift = round(min(.045, fx.decay*.35) * aa.fps)
-            self._curve = _impulse_curve(aa.fps, fx.decay).astype(aa.beat_strength.dtype)
-        elif fx.decay != self._decay:
-            # The old envelope peaked about 45 ms after each hit. Centre its
-            # crest on the transient; avoid an end-of-file delay at the tail.
-            shift = round(min(.045,fx.decay*.35)*aa.fps)
-            padded = np.pad(aa.beat_strength,(0,shift))
-            self._pulse = _impulses(padded,aa.fps,fx.decay)[shift:]
-            self._decay = fx.decay
         bass, pulse = self._envelope(seconds)
         if layout.composition is not None:
             from .compositor import Compositor
@@ -251,7 +201,7 @@ class Renderer:
             else:
                 img=self._mix.render(layout.composition,seconds,index,bass,pulse,
                                      self.track.cover or theme_art(fx.theme), fx=fx)
-                img=self.scene.camera_push(img,fx,seconds)
+                img=self.scene.camera_push(img,fx,seconds,bass,pulse,self._envelope)
             return img
         drift = float(self._drift[index]) * layout.response
         boxes = {k: layout.bounds(k, self.size) for k, layer in layout.layers.items() if layer.visible}

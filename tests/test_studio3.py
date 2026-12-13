@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import time
@@ -9,13 +10,13 @@ import unittest
 import wave
 from unittest.mock import patch
 
+import numpy as np
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from krystallized.demo import MUSIC, DRUMS, write_demo
-from krystallized.drums import DRUM_MODEL_ENV
 from krystallized.effects import RANGES, THEMES
 from krystallized.templates import builtin
 from krystallized.layout import load_layout
@@ -71,12 +72,13 @@ class DesktopTests(unittest.TestCase):
         self.assertAlmostEqual(s.duration, 28.32, places=3)
         self.assertEqual(s.song.analysis.bpm, 150.)
         self.assertAlmostEqual(s.song.analysis.beat_times[0], .027)
-        self.assertTrue(s.beats.drums)
+        self.assertFalse(s.beats.drums)
         self.assertEqual(s.drum_source, DRUMS)
         self.assertEqual(s.beats.drum_offset, -1.)
-        self.assertIs(s.song.analysis.drum_db, s.drum_analysis.rms_db)
-        self.assertIsNot(s.song.analysis.drum_db, s.raw_analysis.rms_db)
-        self.assertGreater(s.song.analysis.drum_db.max(), s.scene.fx.push_threshold)
+        self.assertIs(s.song.analysis.spectrum, s.raw_analysis.spectrum)
+        self.assertIs(s.song.analysis.stem_db, s.drum_analysis.rms_db)
+        self.assertIsNot(s.song.analysis.stem_db, s.raw_analysis.rms_db)
+        self.assertGreater(s.song.analysis.stem_db.max(), s.scene.fx.push_threshold)
         aligned = s.drum_path
         with wave.open(str(aligned), "rb") as stream:
             self.assertEqual(stream.getnchannels(), 2)
@@ -94,7 +96,7 @@ class DesktopTests(unittest.TestCase):
         s.forget_drums()
         self.assertFalse(aligned.exists())
         self.assertTrue(DRUMS.is_file())
-        self.assertIsNone(s.song.analysis.drum_db)
+        self.assertIsNone(s.song.analysis.stem_db)
 
     def test_preview_and_inspector(self):
         s = self.s
@@ -175,7 +177,7 @@ class DesktopTests(unittest.TestCase):
                             Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
         self.app.sendEvent(s.canvas, wheel)
         self.assertGreater(s.element().scale, 1.)
-        QTest.mouseClick(s.timeline, LEFT, pos=s.timeline.rect().center())
+        QTest.mouseClick(s.timeline, LEFT, pos=QPoint(s.timeline.width()//2, s.timeline.height()-10))
         self.assertAlmostEqual(s.position, s.duration*.5, delta=.04)
         with patch.object(s.player, "play"):
             s.play_button.click()
@@ -194,25 +196,100 @@ class DesktopTests(unittest.TestCase):
         s.escape()
         self.assertFalse(s.right.isHidden())
 
-    def test_preflight_uses_fast_and_cancelling_local_model_preserves_drums(self):
+    def test_direct_analysis_manual_drum_import_and_cancel(self):
         s = self.s
-        audio = self.folder / "快速分离.wav"
+        audio = self.folder / "自动预分析.wav"
         write_demo(audio, .75)
-        with patch.dict(os.environ, {DRUM_MODEL_ENV: ""}), \
-                patch.object(QFileDialog, "getOpenFileName", return_value=("", "")) as choose, \
-                patch("krystallized.drums._load_model") as load:
-            s.load_audio(audio, mode="drums")
-            self.wait_for(lambda: not s.busy)
-            self.assertTrue(s.beats.drums)
-            self.assertEqual(s.drum_name, "快速分离")
-            self.assertTrue(s.drum_path.is_file())
-            choose.assert_not_called()
-            original = s.drum_path
-            s.process_drums(method="studio")
-            choose.assert_called_once()
-            self.assertFalse(s.busy)
-            self.assertEqual(s.drum_path, original)
-            load.assert_not_called()
+        s.timeline.set_window(6., 2.)
+        s.load_audio(audio)
+        self.assertTrue(s.busy)
+        self.wait_for(lambda: not s.busy)
+        self.assertEqual(s.song.path, audio)
+        self.assertTrue(s.raw_analysis.rms.any())
+        self.assertGreater(len(s.raw_analysis.onset_times), 0)
+        self.assertEqual(s.timeline.mode, "auto")
+        self.assertEqual((s.timeline.start, s.timeline.end), (0., s.duration))
+        np.testing.assert_array_equal(s.timeline.events, s.raw_analysis.onset_times)
+        self.assertIsNone(s.drum_path)
+        self.assertIsNone(s.song.analysis.stem_db)
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(DRUMS), "")):
+            s.import_drum_file()
+        self.wait_for(lambda: not s.busy)
+        self.assertEqual(s.drum_source, DRUMS)
+        self.assertEqual(s.drum_name, DRUMS.name)
+        original = s.drum_path
+        self.assertTrue(original.is_file())
+        self.assertFalse(s.beats.drums)
+        self.assertIs(s.song.analysis.spectrum, s.raw_analysis.spectrum)
+        self.assertIs(s.song.analysis.stem_db, s.drum_analysis.rms_db)
+        s.set_beats(replace(s.beats, drums=True))
+        self.assertIs(s.song.analysis.spectrum, s.drum_analysis.spectrum)
+        np.testing.assert_array_equal(s.timeline.events, s.raw_analysis.onset_times)
+        with patch.object(QFileDialog, "getOpenFileName", return_value=("", "")):
+            s.import_drum_file()
+        self.assertFalse(s.busy)
+        self.assertEqual(s.drum_path, original)
+        self.assertTrue(original.is_file())
+        s.forget_drums()
+        self.assertIsNone(s.song.analysis.stem_db)
+        self.assertIs(s.song.analysis.spectrum, s.raw_analysis.spectrum)
+
+    def test_response_mode_switches_and_keyframes_follow_the_playhead(self):
+        s = self.s
+        s.inspector_tabs.buttons[True].click()
+        editor = s.scene_inspector
+        modes = editor.choices["beat_source"].buttons
+        self.assertEqual(list(modes), ["auto", "sync", "audio", "trigger"])
+        self.assertEqual(s.timeline.mode, "auto")
+        modes["sync"].click()
+        self.assertTrue(editor.sync_row.isVisible())
+        self.assertFalse(editor.audio_row.isVisible())
+        self.assertEqual(s.timeline.mode, "sync")
+        np.testing.assert_allclose(s.timeline.events[:3], [.027, .427, .827])
+        modes["audio"].click()
+        self.assertTrue(editor.audio_row.isVisible())
+        self.assertFalse(editor.sync_row.isVisible())
+        self.assertEqual(s.timeline.mode, "audio")
+        self.assertIn("鼓轨", editor.mode_hint.text())
+        self.assertEqual(len(s.timeline.events), 0)
+        modes["trigger"].click()
+        self.assertTrue(editor.edit_midi.isVisible())
+        self.assertFalse(editor.audio_row.isVisible())
+        self.assertEqual(s.timeline.mode, "trigger")
+        modes["auto"].click()
+        s.jump(1.)
+        editor.mode_diamond.click()
+        s.jump(4.)
+        modes["sync"].click()
+        self.assertEqual(len(s.scene.fx.scene_keys["beat_source"]), 2)
+        for seconds, source in ((3.99, "auto"), (4., "sync"), (9., "sync"), (1., "auto")):
+            s.jump(seconds)
+            self.assertEqual(s.timeline.mode, source)
+            self.assertTrue(modes[source].isChecked())
+
+    def test_zoomed_marker_edits_are_undoable_and_keep_the_song_clock(self):
+        s = self.s
+        w = s.timeline
+        s.set_beats(replace(s.beats, offset=25.))
+        first = w.events[0]
+        w.set_window(0., 1.)
+        QTest.mouseClick(w, Qt.MouseButton.RightButton, pos=QPoint(round(w._x(first)), w.height()-10))
+        self.assertNotIn(first, w.events)
+        self.assertAlmostEqual(s.beats.onset_remove[0], first-.025)
+        s.undo()
+        self.assertIn(first, w.events)
+        s.redo()
+        self.assertNotIn(first, w.events)
+        s.reset_markers()
+        self.assertIn(first, w.events)
+        x = round(w._x(.312))
+        QTest.mouseDClick(w, LEFT, pos=QPoint(x, w.height()-10))
+        self.assertEqual(len(s.beats.onset_add), 1)
+        self.assertAlmostEqual(s.beats.onset_add[0], w._at(x)-.025)
+        self.assertAlmostEqual(min(abs(w.events-w._at(x))), 0.)
+        s.undo()
+        self.assertEqual(s.beats.onset_add, [])
+        self.assertEqual((w.start, w.end), (0., 1.))
 
     def test_audio_drop_export_and_cancel(self):
         s = self.s
@@ -225,8 +302,7 @@ class DesktopTests(unittest.TestCase):
         enter = QDragEnterEvent(QPoint(10, 10), *args)
         self.app.sendEvent(s, enter)
         self.assertTrue(enter.isAccepted())
-        with patch("krystallized.preflight.Preflight.exec", return_value=1):
-            self.app.sendEvent(s, QDropEvent(QPointF(10, 10), *args))
+        self.app.sendEvent(s, QDropEvent(QPointF(10, 10), *args))
         self.assertTrue(s.busy)
         self.wait_for(lambda: not s.busy)
         self.assertEqual(s.song.path, audio)
@@ -234,7 +310,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(s.drum_path)
         self.assertFalse(s.beats.drums)
         self.assertEqual(s.beats.mode, "auto")
-        self.assertIsNone(s.song.analysis.drum_db)
+        self.assertIsNone(s.song.analysis.stem_db)
         self.assertEqual(s.scene.fx.theme, "eclipse")
         self.assertFalse(s.past)
         dialog = ExportDialog(s)

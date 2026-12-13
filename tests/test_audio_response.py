@@ -37,8 +37,8 @@ class AudioResponseTests(unittest.TestCase):
         self.assertTrue(np.all(mixed.beat[mixed.downbeat]))
         self.assertTrue(np.all(np.diff(mixed.downbeat_times) > .75))
         steady = replace(quiet, drum_db=np.zeros(len(quiet.rms)))
-        for mode in ("onset", "downbeat"):
-            self.assertEqual(camera_amplitude(steady, Effects(camera_mode=mode), 3.), 0.)
+        for mode in ("auto", "sync"):
+            self.assertEqual(camera_amplitude(steady, Effects(beat_source=mode), 3.), 0.)
 
     def test_slow_syncopation_keeps_offbeats_but_counts_only_the_grid(self):
         from tools.benchmark_beats import song
@@ -96,13 +96,12 @@ class AudioResponseTests(unittest.TestCase):
                            drums=True, drum_offset=175., beats_per_bar=3)
         a = timed_analysis(mix, cfg, stem)
         np.testing.assert_allclose(a.downbeat_times, [.07, 1.57, 2.07, 4.07])
-        np.testing.assert_allclose(a.onset_times, [.97])
-        self.assertAlmostEqual(a.onset[58], .9)
+        self.assertFalse(a.onset_times.size)
+        self.assertAlmostEqual(a.drum_pulse[58], .9)
         self.assertAlmostEqual(meter_db(a, .97), 0.)
         self.assertTrue(a.downbeat[4] and a.downbeat[94] and a.downbeat[124])
         self.assertTrue(a.beat[34] and not a.downbeat[34])
-        self.assertGreater(a.beat_strength[4], a.beat_strength[34])
-        self.assertGreater(a.beat_strength[58], a.beat_strength[34])
+        self.assertFalse(a.beat_strength.any())
         self.assertFalse(a.downbeat[-1])
         negative = timed_analysis(mix, replace(cfg, offset=-200.), stem)
         self.assertAlmostEqual(negative.downbeat_times[0], 1.4)
@@ -111,19 +110,10 @@ class AudioResponseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replace(cfg, beats_per_bar=bad).validate()
 
-    def test_hand_drawn_velocities_override_manual_grid_accents(self):
-        source = analyze_pcm(np.zeros(24000*4))
-        hits = [(0., "kick", .3), (.25, "hat", .72), (.5, "snare", .2)]
-        timing = BeatSettings("manual", 0, [Segment(0, 120.)], drums=True, hits=hits)
-        aa = timed_analysis(source, timing, source)
-        np.testing.assert_allclose(aa.beat_strength[[0, 15, 30]], [.3, .72, .2])
-        np.testing.assert_allclose(aa.onset[[0, 15, 30]], [.3, .72, .2])
-        np.testing.assert_allclose(aa.downbeat_times, [0., 2.])
-        self.assertGreater(aa.beat_strength[120], aa.beat_strength[60])
-
     def test_auto_offsets_shift_both_downbeat_and_onset_without_mutating_mix(self):
         mix = analyze_pcm(np.zeros(24000*2))
         mix.beat[15] = mix.downbeat[15] = True
+        mix.bpm = 120.
         mix.beat_times = mix.downbeat_times = np.array([.25])
         mix.onset[30] = .75
         adjusted = timed_analysis(mix, BeatSettings(offset=100))
@@ -131,27 +121,25 @@ class AudioResponseTests(unittest.TestCase):
         self.assertEqual(adjusted.onset[36], .75)
         self.assertTrue(mix.downbeat[15] and not mix.downbeat[21])
         self.assertEqual(mix.onset[30], .75)
-        for kind, when in (("onset", .6), ("downbeat", .35)):
-            fx = Effects(camera_mode=kind, push=1., push_decay=.1)
-            self.assertEqual(camera_amplitude(adjusted, fx, when), 1.)
+        for mode, when, expected in (("auto", .6, .75), ("sync", .35, 1.)):
+            fx = Effects(beat_source=mode, push=1., push_decay=.1)
+            self.assertEqual(camera_amplitude(adjusted, fx, when), expected)
             self.assertEqual(camera_amplitude(adjusted, fx, when-.01), 0.)
-            self.assertEqual(_camera((320,180), fx, when, 0., 0., adjusted)[2], 1.035)
+            self.assertAlmostEqual(_camera((320,180), fx, when, expected, expected)[2], 1+.035*expected)
 
     def test_beat_source_filters_render_response_and_preserves_tempo(self):
         raw = analyze_pcm(np.zeros(24000*3))
         raw.onset[45] = .85
         aa = timed_analysis(raw, BeatSettings("manual", 0, [Segment(0,120)]))
         scene = preset()
-        renderer = Renderer(aa, Track("Song", "Artist", None), scene, (320,180))
-        for source, indices in [("downbeat", [0,120]), ("onset", [45]),
-                                ("beat", [0,30,60,90,120,150])]:
+        for source, division, indices in [("sync", "bar", [0,120]), ("auto", "1/4", [45]),
+                                          ("sync", "1/4", [0,30,60,90,120,150])]:
             scene.fx.beat_source = source
+            scene.fx.sync_division = division
+            renderer = Renderer(aa, Track("Song", "Artist", None), scene, (320,180))
             renderer.frame(.5)
             np.testing.assert_array_equal(np.flatnonzero(renderer.audio.beat_strength), indices)
             np.testing.assert_array_equal(renderer.audio.beat_times, aa.beat_times)
-        scene.fx.beat_source = "hybrid"
-        renderer.frame(.5)
-        self.assertIs(renderer.audio, aa)
         for kind, i in (("downbeat",120),("onset",45)):
             layer=make("cover","disc",driver=kind,target="scale",amount=.5)
             self.assertGreater(modulate(layer, aa, i, i/60, 0.).scale, 1.)
@@ -161,10 +149,10 @@ class AudioResponseTests(unittest.TestCase):
         audio = analyze_pcm(np.zeros(24000*2))
         audio.rms_db[30:60] = -12.
         audio.rms_db[60:75] = -24.
-        fx = Effects(push=1., push_attack=.2, push_sustain=.6, push_decay=2., push_smoothing=0.)
+        fx = Effects(beat_source="audio", push=1., push_attack=.2, push_sustain=.6, push_decay=2., push_smoothing=0.)
         for t, expected in ((.5,.60),(.7,.60),(1.,.12),(1.25,0.)):
             self.assertAlmostEqual(camera_amplitude(audio,fx,t), expected)
-            self.assertAlmostEqual(_camera((320,180),fx,t,1.,1.,audio)[2], 1+.035*expected)
+            self.assertAlmostEqual(_camera((320,180),fx,t,expected,expected)[2], 1+.035*expected)
         smoothed = replace(fx, push_smoothing=.05)
         first = drum_amplitude(audio, smoothed, .5)
         self.assertGreater(first, 0.)
@@ -182,14 +170,14 @@ class AudioResponseTests(unittest.TestCase):
 
     def test_cli_bar_settings_and_json_medley(self):
         args = _parser().parse_args(["preview","in.wav","test.png","--bpm","120",
-                                     "--beats-per-bar","3","--beat-source","onset",
-                                     "--camera-mode","downbeat","--push-smoothing",".09"])
+                                     "--beats-per-bar","3","--beat-source","sync",
+                                     "--sync-division","bar","--push-smoothing",".09"])
         track = Track("Song", "Artist", None)
         song = Project(Path("in.wav"),track,analyze_pcm(np.zeros(24000*4)),None)
         _timing(song,args)
         np.testing.assert_allclose(song.analysis.downbeat_times,[0.,1.5,3.])
         scene = preset()
-        scene.fx = replace(scene.fx, camera_mode=args.camera_mode, beat_source=args.beat_source,
+        scene.fx = replace(scene.fx, sync_division=args.sync_division, beat_source=args.beat_source,
                            push_smoothing=args.push_smoothing)
         with TemporaryDirectory() as folder:
             path=Path(folder)/"rhythm.json"
@@ -199,15 +187,15 @@ class AudioResponseTests(unittest.TestCase):
         reel=Medley(song.analysis, track, (320,180), camera=restored)
         for renderer in reel.renderers.values():
             fx = renderer.layout.fx
-            self.assertEqual((fx.camera_mode, fx.beat_source, fx.push_smoothing),
-                             ("downbeat","onset",.09))
+            self.assertEqual((fx.sync_division, fx.beat_source, fx.push_smoothing),
+                             ("bar","sync",.09))
 
     def test_independent_stem_scale_tracks_aligned_level_while_camera_follows_mix(self):
         mix = analyze_pcm(np.zeros(72000))
         stem = analyze_pcm(np.zeros(48000))
         stem.rms_db[30:90] = -12.
         mix.rms_db[90:] = -24.
-        fx = Effects(push=1., push_smoothing=0.)
+        fx = Effects(beat_source="audio", audio_source="mix", push=1., push_smoothing=0.)
         layer = make("cover","disc",driver="drums",target="scale",amount=.5)
         settings = BeatSettings(drums=False, offset=100, drum_offset=250)
         aa = timed_analysis(mix, settings, stem)
@@ -221,6 +209,6 @@ class AudioResponseTests(unittest.TestCase):
                                    1+.5*camera)
             self.assertAlmostEqual(camera_amplitude(aa, fx, t), camera)
         self.assertEqual(meter_db(aa, .6, independent=True), -12.)
-        self.assertLess(meter_db(aa, .6), -100.)
+        self.assertLess(meter_db(aa, .6, source="mix"), -100.)
         smoothing = replace(fx, push_smoothing=.1)
         self.assertGreater(modulate(layer, aa, 96, 1.6, 0., smoothing).scale, 1.)

@@ -13,8 +13,6 @@ Windows 便携版包含下表中的两个文件。音频分析在本机完成，
 
 在仓库根目录运行 `python tools/fetch_models.py`，从 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 下载缺失或损坏的节拍文件。也可手动将上表中的文件放到本目录，运行 `python tools/fetch_models.py --check` 离线核对文件大小和 SHA-256。
 
-## 鼓轨分离需要另外下载模型吗？
+## 5.0 需要鼓轨模型吗？
 
-快速分离在本机使用谐波与打击乐分离算法，无需鼓组模型。也可以导入已有鼓轨或手绘鼓点。
-
-精细模式仅在用户指定兼容的本地 ONNX 文件时使用。请确保来源可信且有权使用。由于 [Demucs 作者对权重许可的说明](https://github.com/adefossez/demucs#license)未明确授予该权重的再分发许可，项目不提供或自动下载鼓组分离权重。请将自备文件单独存放在项目和发布目录以外。
+不需要。鼓轨通过「鼓轨 → 导入已有鼓轨…」载入，节拍检测文件只用于原曲节奏分析。5.0 已移除分离功能。旧版鼓轨分离权重的再分发许可未得到确认，请勿将它复制到新版本或公开分享。

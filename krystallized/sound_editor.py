@@ -1,4 +1,4 @@
-"""Import decisions, independent drum monitor and non-destructive timing controls."""
+"""Automatic analysis, imported drum monitor and non-destructive timing controls."""
 from __future__ import annotations
 
 from dataclasses import asdict,replace
@@ -12,11 +12,11 @@ from PySide6.QtCore import Qt,QPoint
 from PySide6.QtWidgets import QFileDialog,QMenu,QMessageBox
 
 from .analysis import analyze_stem
-from .drums import DRUM_MODEL_ENV, separate, prepare_stem
+from .drums import prepare_stem
+from .camera_curve import events, level_curve
 from .media import AUDIO_EXTENSIONS,find_ffmpeg
-from .preflight import Preflight,open_lazy
 from .project import Project
-from .rhythm import BeatSettings,settings_from,timed_analysis
+from .rhythm import BeatSettings, legacy_triggers, settings_from, timed_analysis
 from .scene_keys import record, sample_scene
 from .tempo_dialog import TempoDialog
 
@@ -24,7 +24,7 @@ from .tempo_dialog import TempoDialog
 class SoundCommands:
     def audio_reset(self):
         self.beats=BeatSettings()
-        self.lazy=False
+        self._timeline_key=None
         self.drum_path=self.drum_analysis=self.drum_source=None
         self.drum_name=""
         self.monitor_drums=False
@@ -37,22 +37,14 @@ class SoundCommands:
         if self.drum_analysis is not None:
             self.song.analysis=timed_analysis(self.raw_analysis,self.beats,self.drum_analysis)
 
-    def load_audio(self,path,mode=None):
+    def load_audio(self,path):
         if self.busy:
             return
         self.pause()
-        if mode is None:
-            dialog=Preflight(self,path)
-            accepted=dialog.exec()
-            mode=dialog.mode
-            dialog.deleteLater()
-            if not accepted:
-                return
         def ready(song):
             self.audio_cache.cleanup()
             self.song=song
             self.audio_reset()
-            self.lazy=mode=="direct"
             self.position,self.cued=min(6.05,self.duration*.5),True
             if self.editing:
                 self._workspace.past.clear()
@@ -60,24 +52,82 @@ class SoundCommands:
             self.past.clear()
             self.future.clear()
             self.seconds=""
-            self.timeline.load(song.analysis)
+            self.timeline.load(song.analysis,reset=True)
             self.setWindowTitle(f"{path.name}   /   KrystallizeD Audio")
             self.sync()
             if not song.ffmpeg:
                 self.notify("未找到 FFmpeg，仅可静音预览 WAV 音频。")
-            elif self.lazy:
-                self.notify("直接打开 · 可先排版或手填 BPM。在「鼓轨」里点击「现在分析」即可预览音乐动效。")
-            elif mode=="drums":
-                self.process_drums()
-        load=open_lazy if mode=="direct" else Project.open
-        self.task("读取曲目信息" if mode=="direct" else "音频预分析",
-                  lambda cb:load(path,progress=cb,cancel=self.stop),ready)
+        self.task("音频预分析", lambda cb: Project.open(path, progress=cb, cancel=self.stop), ready)
+
+    def sync_response_timeline(self):
+        audio = self.song.analysis
+        fx = sample_scene(self.scene, self.position / self.duration).fx
+        mode = fx.beat_source
+        key = (id(audio), mode, fx.sync_division, fx.audio_source, fx.midi_events, fx.midi_notes,
+               fx.midi_offset, fx.push_smoothing, fx.push_threshold, tuple(map(tuple, fx.push_curve)))
+        if key != self._timeline_key:
+            self.timeline.set_events(mode, events(audio, fx)[0])
+            self.timeline.set_envelope(level_curve(audio, fx) if mode == "audio" else None, audio.fps)
+            self._timeline_key = key
+
+    def edit_marker(self, seconds, add):
+        if self.busy or self.timeline.mode != "auto":
+            return
+        self.pause()
+        at = round(seconds - self.beats.offset/1000, 7)
+        added = set(self.beats.onset_add)
+        removed = set(self.beats.onset_remove)
+        if add:
+            if at in added:
+                return
+            if at in removed:
+                removed.remove(at)
+            else:
+                added.add(at)
+        elif at in added:
+            added.remove(at)
+        else:
+            removed.add(at)
+        self.remember()
+        self.set_beats(replace(self.beats, onset_add=sorted(added), onset_remove=sorted(removed)))
+
+    def reset_markers(self):
+        if not self.busy and (self.beats.onset_add or self.beats.onset_remove):
+            self.remember()
+            self.set_beats(replace(self.beats, onset_add=[], onset_remove=[]))
+
+    def edit_trigger(self):
+        if self.busy:
+            return
+        from .trigger_editor import TriggerEditor
+        self.pause()
+        dialog = TriggerEditor(self, self.scene.fx, self.song.analysis, self.beats, self.position)
+        if dialog.exec():
+            try:
+                self.apply_triggers(dialog.values, dialog.settings)
+            except ValueError as exc:
+                QMessageBox.warning(self, "MIDI 触发编辑器", str(exc))
+        dialog.deleteLater()
+
+    def apply_triggers(self, values, settings):
+        fx = replace(self.scene.fx, **values)
+        fx.validate()
+        settings.validate()
+        self.remember()
+        self.scene.fx = fx
+        if "beat_source" in fx.scene_keys:
+            record(self.scene, "beat_source", "trigger", self.position, self.duration)
+        else:
+            fx.beat_source = "trigger"
+        if settings != self.beats:
+            self.set_beats(settings)
+        self.sync()
 
     def tempo_label(self):
         if not hasattr(self,"bpm"):
             return
         self.bpm.show_tempo(self.song.analysis, self.position)
-        title="鼓轨" if self.drum_path is None else "试听鼓轨" if self.monitor_drums else "鼓轨 ✓" if self.beats.drums else "鼓轨"
+        title="鼓轨" if self.drum_path is None else "试听鼓轨" if self.monitor_drums else "鼓轨 ✓"
         self.drums_button.setText(title+"  ▾")
 
     def set_beats(self,settings):
@@ -95,13 +145,11 @@ class SoundCommands:
         self.pause()
         dialog=TempoDialog(self)
         if dialog.exec():
-            settings,action,method=dialog.settings,dialog.action,dialog.method
+            settings,action=dialog.settings,dialog.action
             try:
                 settings.validate()
                 if action=="import":
                     self.import_drum_file(settings)
-                elif action=="separate" or (settings.drums and self.drum_path is None):
-                    self.process_drums(settings=settings,method=method)
                 elif self.drum_path and settings.drum_offset!=self.beats.drum_offset:
                     self.process_drums(self.drum_source,settings,reuse=True,after=action)
                 else:
@@ -118,8 +166,6 @@ class SoundCommands:
             self.listen_to(action=="listen")
         elif self.beats.mode=="manual":
             self.notify(f"手动节拍已应用 · {len(self.beats.segments)} 段")
-        elif self.lazy:
-            self.notify("直接打开模式。点击「鼓轨 → 现在分析」启动自动识别。")
 
     def listen_to(self,drums):
         self.pause()
@@ -127,82 +173,41 @@ class SoundCommands:
         self.tempo_label()
         self.toggle()
 
-    @property
-    def manual_hits(self):
-        return self.beats.hits
-
-    def edit_manual_drums(self):
+    def process_drums(self, source, settings=None, reuse=False, after="apply"):
         if self.busy:
             return
-        from .manual_drums import DrumEditor
-        self.pause()
-        dialog=DrumEditor(self)
-        if dialog.exec() and dialog.hits:
-            settings=replace(self.beats,hits=list(dialog.hits),drums=True,
-                             drum_offset=self.beats.drum_offset if self.manual_hits else 0.)
-            self.process_drums(settings=settings,method="manual")
-        dialog.deleteLater()
-
-    def process_drums(self,source=None,settings=None,method="fast",reuse=False,after="apply"):
-        if self.busy:
-            return
-        model_path = None
-        if source is None and method == "studio" and not os.environ.get(DRUM_MODEL_ENV):
-            model_path, _ = QFileDialog.getOpenFileName(
-                self, "精细分离 · 请选择有权使用的本地鼓组模型", "", "HT-Demucs FT 鼓组模型 (*.onnx)")
-            if not model_path:
-                return
+        source = Path(source)
         if settings is None:
-            offset=0. if self.drum_path is not None else self.beats.drum_offset
-            settings=replace(self.beats,drums=True,drum_offset=offset)
-        else:
-            settings=replace(settings)
-        if not reuse and method!="manual":
-            settings.drums=True
-            settings.hits=[]
+            offset = 0. if self.drum_path is not None else self.beats.drum_offset
+            settings = replace(self.beats, drum_offset=offset)
         settings.validate()
-        folder=Path(tempfile.mkdtemp(dir=self.audio_cache.name))
-        song=self.song
-        name=self.drum_name if reuse else Path(source).name if source else ("精细分离" if method=="studio" else "快速分离")
-        if method=="manual":
-            name=f"手绘鼓组 · {len(settings.hits)} 个鼓点"
-        raw=self.raw_analysis
+        folder = Path(tempfile.mkdtemp(dir=self.audio_cache.name))
+        song = self.song
+        name = self.drum_name if reuse else source.name
+        target = folder/"aligned.wav"
+
         def work(progress):
             try:
-                return generate(progress)
+                ffmpeg = song.ffmpeg or find_ffmpeg()
+                prepare_stem(source, target, ffmpeg, self.raw_analysis.duration, settings.drum_offset,
+                             lambda p: progress(.82*p), self.stop)
+                return analyze_stem(target, ffmpeg, progress=lambda p: progress(.82+.18*p), cancel=self.stop)
             except Exception:
-                shutil.rmtree(folder,ignore_errors=True)
+                shutil.rmtree(folder, ignore_errors=True)
                 raise
-        def generate(progress):
-            ffmpeg=song.ffmpeg or find_ffmpeg()
-            inp=source
-            if inp is None:
-                inp=folder/"drums.wav"
-                if method=="manual":
-                    from .manual_drums import write_drums
-                    write_drums(settings.hits,raw.duration,inp,lambda p:progress(.72*p),self.stop)
-                else:
-                    separate(song.path,inp,ffmpeg,lambda p:progress(.72*p),self.stop,
-                             method=method,model_path=model_path)
-            # Keep the original isolated track for repeat adjustments, so a
-            # negative offset followed by a positive one does not lose samples.
-            target=folder/"aligned.wav"
-            start=.72 if source is None else 0.
-            prepare_stem(Path(inp),target,ffmpeg,raw.duration,settings.drum_offset,
-                         lambda p:progress(start+(.82-start)*p),self.stop)
-            stem=analyze_stem(target,ffmpeg,progress=lambda p:progress(.82+.18*p),cancel=self.stop)
-            return Path(inp),target,stem
-        def done(result):
-            self.drum_source,self.drum_path,self.drum_analysis=result
-            self.drum_name=name
+
+        def done(stem):
+            self.drum_source, self.drum_path, self.drum_analysis = source, target, stem
+            self.drum_name = name
             self.prune_drum_cache()
-            self.monitor_drums=False
+            self.monitor_drums = False
             self.set_beats(settings)
-            if after!="apply":
+            self.sync_layers()
+            if after != "apply":
                 self.after_tempo(after)
             else:
-                self.notify(f"{name} · 鼓轨已对齐。可在「鼓轨」中试听或导出 WAV，视频沿用原曲音轨。")
-        self.task("对齐鼓轨" if source else "生成手绘鼓轨" if method=="manual" else name,work,done)
+                self.notify(f"{name} · 鼓轨已对齐。音频模式优先使用鼓轨，视频仍使用原曲。")
+        self.task("对齐鼓轨", work, done)
 
     def import_drum_file(self,settings=None):
         patterns=" ".join("*"+ext for ext in AUDIO_EXTENSIONS)
@@ -232,15 +237,6 @@ class SoundCommands:
         except OSError as exc:
             QMessageBox.warning(self,"鼓轨导出失败",str(exc))
 
-    def analyze_now(self):
-        path=self.song.path
-        def done(song):
-            self.raw_analysis=song.analysis
-            self.lazy=False
-            self.set_beats(self.beats)
-            self.notify("音频分析完成")
-        self.task("音频分析",lambda cb:Project.open(path,progress=cb,cancel=self.stop),done)
-
     def _tempo_file(self,save):
         from .studio import save_as
         try:
@@ -259,10 +255,11 @@ class SoundCommands:
                 if name:
                     data=settings_from(json.loads(Path(name).read_text(encoding="utf-8-sig")))
                     if data.hits:
-                        self.process_drums(settings=data,method="manual")
-                        return
-                    if self.manual_hits:
-                        self.forget_drums()
+                        notes = legacy_triggers(data)
+                        self.apply_triggers(dict(midi_events=notes, midi_name=Path(name).name,
+                                                 midi_notes=tuple(dict.fromkeys(n[0] for n in notes)),
+                                                 midi_offset=0.), self.beats)
+                        data = replace(data, hits=[], drums=False, drum_offset=self.beats.drum_offset)
                     if self.drum_path and data.drum_offset!=self.beats.drum_offset:
                         self.process_drums(self.drum_source,data,reuse=True)
                     else:
@@ -272,12 +269,14 @@ class SoundCommands:
         except (ValueError,OSError,TypeError,KeyError) as exc:
             QMessageBox.warning(self,"节拍图读取或写入失败",str(exc))
 
-    def edit_camera(self):
+    def edit_camera(self, *, audio_only=False):
         if self.busy:
             return
         from .camera_dialog import CameraDialog
         self.pause()
         current = sample_scene(self.scene, self.position/self.duration).fx
+        if audio_only:
+            current = replace(current, beat_source="audio")
         dialog = CameraDialog(self, current, self.song.analysis, self.position)
         initial_push = dialog.values["push"]
         keyed = "push" in current.scene_keys
@@ -305,21 +304,18 @@ class SoundCommands:
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         def add(text,fn):
             menu.addAction(text,lambda checked=False:fn())
-        if self.lazy:
-            add("现在分析",self.analyze_now)
         add("节拍与分段变速…",self.edit_tempo)
         add("保存节拍图…",lambda:self._tempo_file(True))
         add("加载节拍图…",lambda:self._tempo_file(False))
         menu.addSeparator()
-        add("镜头推进曲线…", self.edit_camera)
-        add("导入已有鼓轨…",self.import_drum_file)
-        add("编辑手绘鼓组…" if self.manual_hits else "手绘鼓组…",self.edit_manual_drums)
-        add("快速分离鼓组",self.process_drums)
-        add("精细分离鼓组  ·  自备模型…",lambda:self.process_drums(method="studio"))
+        add("恢复自动起音标记", self.reset_markers)
+        add("编辑当前节拍响应…", self.edit_camera)
+        add("MIDI 触发编辑器…", self.edit_trigger)
+        add("导入已有鼓轨…", self.import_drum_file)
         if self.drum_path:
             menu.addSeparator()
             menu.addAction(self.drum_name[:36]).setEnabled(False)
-            add("动画跟随原曲" if self.beats.drums else "动画跟随鼓组",
+            add("频谱跟随原曲" if self.beats.drums else "频谱跟随鼓轨",
                 lambda:self.set_beats(replace(self.beats,drums=not self.beats.drums)))
             add("单独试听鼓轨",lambda:self.listen_to(True))
             add("切回原曲试听",lambda:self.listen_to(False))
@@ -350,11 +346,4 @@ class SoundCommands:
 
     def render_export(self,song,output,scene,profile,limit,audio,cb,medley):
         # The isolated track is never passed to the multiplexer as a source.
-        progress=cb
-        raw=None
-        if self.lazy:
-            raw=Project.open(song.path,progress=lambda x:cb(x*.13),cancel=self.stop).analysis
-            song.analysis=timed_analysis(raw,self.beats,self.drum_analysis)
-            progress=lambda x:cb(.13+.87*x)
-        song.export(output,scene,profile,limit,audio,progress,self.stop,medley=medley)
-        return raw
+        song.export(output,scene,profile,limit,audio,cb,self.stop,medley=medley)

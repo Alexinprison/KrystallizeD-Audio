@@ -23,10 +23,20 @@ class BeatSettings:
     drum_offset: float = 0.
     hits: list[tuple[float, str, float]] = field(default_factory=list)
     beats_per_bar: int = 4
+    beat_unit: int = 4
+    # Edits use unshifted song time, so tempo/offset changes do not rescan PCM.
+    onset_add: list[float] = field(default_factory=list)
+    onset_remove: list[float] = field(default_factory=list)
 
     def validate(self):
         if type(self.beats_per_bar) is not int or not 2 <= self.beats_per_bar <= 12:
             raise ValueError("每小节拍数应为 2 至 12 的整数。")
+        if type(self.beat_unit) is not int or self.beat_unit not in (2, 4, 8, 16):
+            raise ValueError("拍号分母须为 2、4、8 或 16。")
+        for marks in (self.onset_add, self.onset_remove):
+            if (not isinstance(marks, list) or len(marks) > 250000 or
+                    any(type(t) not in (float, int) or not -.5 <= t <= 864001 for t in marks)):
+                raise ValueError("无效的起音标记时间。")
         if self.mode not in ("auto","manual") or type(self.drums)!=bool:
             raise ValueError("节拍模式无效。")
         if not -500<=self.offset<=500 or not -600000<=self.drum_offset<=600000:
@@ -64,8 +74,8 @@ class BeatSettings:
                 continue
             # Each time is computed from the section origin, never by stepping
             # the rounded frame interval. This avoids drift at fractional BPM.
-            n=math.ceil((end-s.start)*s.bpm/60-1e-9)
-            events.extend(s.start+np.arange(0,n,stride)*60/s.bpm)
+            n=math.ceil((end-s.start)*s.bpm/(60*stride)-1e-9)
+            events.extend(s.start+np.arange(n)*stride*60/s.bpm)
         return np.asarray(events,dtype=np.float64)+self.offset/1000
 
 
@@ -86,22 +96,14 @@ def pulse_curve(level,fps):
     return env
 
 
-BEAT_SOURCES = {"hybrid": "下拍 + 起音", "beat": "每拍", "downbeat": "仅下拍", "onset": "仅起音"}
+BEAT_SOURCES = {"auto": "自动", "sync": "同步", "audio": "音频", "trigger": "触发"}
+AUDIO_SOURCES = {"drums": "鼓轨优先", "mix": "原曲"}
 
 
 def accents(beat, downbeat, onset):
     """Keep bar accents distinct from ordinary hits and weak residual attacks."""
     return np.maximum.reduce((downbeat.astype(np.float32), .62 * beat.astype(np.float32),
                               .85 * onset)).astype(np.float32)
-
-
-def beat_view(audio, source):
-    """Make a renderer-local view without changing the shared tempo grid."""
-    if source == "hybrid":
-        return audio
-    signal = getattr(audio, source)
-    strength = np.zeros_like(audio.rms) if signal is None else signal.astype(np.float32, copy=False)
-    return replace(audio, beat_strength=strength, pulse=pulse_curve(strength, audio.fps))
 
 
 def _events(times, duration, fps, n, values=None):
@@ -118,31 +120,44 @@ def _events(times, duration, fps, n, values=None):
     return times, mask
 
 
-def timed_analysis(raw,settings,stem=None):
-    """Align beat, bar and onset events once. The stem PCM already has drum_offset."""
+def legacy_triggers(settings):
+    """Translate an old DrumSketch map into editable MIDI instead of synthesising a stem."""
+    pitch = {"kick": 36, "snare": 38, "hat": 42}
+    shift = (settings.drum_offset + settings.offset)/1000
+    return tuple(sorted((t+shift, pitch[k], max(1, round(v*127)), .08)
+                        for t, k, v in settings.hits if t+shift >= 0 and v > 0))
+
+
+def marker_events(raw, settings):
+    """Apply manual edits to the preanalysed onsets, preserving their strengths."""
+    frames = np.flatnonzero(raw.onset)
+    times = frames / raw.fps
+    strengths = raw.onset[frames]
+    if settings.onset_remove:
+        keep = ~np.isin(np.round(times, 7), np.round(settings.onset_remove, 7))
+        times, strengths = times[keep], strengths[keep]
+    if settings.onset_add:
+        times = np.r_[times, settings.onset_add]
+        strengths = np.r_[strengths, np.ones(len(settings.onset_add), np.float32)]
+        order = np.argsort(times)
+        times, strengths = times[order], strengths[order]
+    return times + settings.offset/1000, strengths
+
+
+def timed_analysis(raw, settings, stem=None):
+    """Keep song timing, spectrum routing and the two level sources independent."""
     settings.validate()
     follow = settings.drums and stem is not None
     aa = stem if follow else raw
-    auto = settings.mode == "auto"
-    if aa is raw and stem is None and auto and not settings.offset and not settings.hits:
-        return raw
     n, fps, duration = len(raw.rms), raw.fps, raw.duration
     offset = settings.offset / 1000
 
     def fit(x, fill=0):
-        if len(x) == n:
+        if x is None or len(x) == n:
             return x
         return np.pad(x[:n], [(0, max(0, n-len(x)))] + [(0, 0)]*(x.ndim-1),
                       constant_values=fill)
 
-    db = aa.rms_db
-    if follow and db is None:
-        db = np.broadcast_to(np.float32(-120.), (n,))
-    if db is not None:
-        db = fit(db, -120.)
-    stem_db = db if follow else None
-    if not follow and stem is not None and stem.rms_db is not None:
-        stem_db = fit(stem.rms_db, -120.)
     if len(aa.rms) != n:
         aa = replace(aa, **{k: fit(getattr(aa,k)) for k in
                        ("wave","spectrum","rms","centroid","chroma","bass")})
@@ -150,56 +165,33 @@ def timed_analysis(raw,settings,stem=None):
     def events(times, values=None):
         return _events(times, duration, fps, n, values)
 
-    def attacks(source):
-        ix = np.flatnonzero(source.onset)
-        return events(ix / fps + offset, source.onset[ix])
-
-    hand = None
-    if settings.hits:
-        hits = [(t + settings.drum_offset / 1000 + offset, v)
-                for t, _, v in settings.hits if v > 0]
-        hand_times, hand = events([t for t, _ in hits], [v for _, v in hits])
-        hand_times = np.unique(hand_times)
-    if settings.drums and hand is not None:
-        on_times, onset = hand_times, hand
-    else:
-        on_times, onset = attacks(aa)
-    if not auto:
+    stamps, values = marker_events(raw, settings)
+    on_times, onset = events(stamps, values)
+    # Closely spaced hand edits may share a visualisation frame, but must
+    # retain their own event strengths when sampled at the exact hit times.
+    onset_values = values[(stamps >= 0) & (stamps < duration)]
+    if settings.mode == "manual":
         times, beat = events(settings.grid(duration))
-        down_times, down = events(settings.grid(duration, stride=settings.beats_per_bar))
+        stride = settings.beats_per_bar * 4 / settings.beat_unit
+        down_times, down = events(settings.grid(duration, stride=stride))
         bpm = settings.segments[0].bpm
-        strength = accents(beat, down, onset)
-        if settings.drums and hand is not None:
-            # A user velocity takes precedence, including a quiet accent
-            # placed exactly on a grid line. Empty beats retain the meter.
-            strength[hand > 0] = hand[hand > 0]
-    elif settings.drums and hand is not None:
-        times, beat = events(hand_times)
-        # A hand-drawn kick is an explicit accent, even in a free-time sketch.
-        down_times, down = events(np.unique([t + (settings.drum_offset+settings.offset)/1000
-                                            for t, kind, v in settings.hits if kind == "kick" and v > 0]))
-        bpm, strength = aa.bpm, hand
     else:
-        points = aa.beat_times if aa.beat_times is not None else np.flatnonzero(aa.beat)/fps
-        times, beat = events(points + offset)
-        down_times, down = events(event_times(aa, "downbeat") + offset)
-        bpm = aa.bpm
-        strength = accents(beat, down, onset)
+        times, beat = events(event_times(raw, "beat") + offset)
+        down_times, down = events(event_times(raw, "downbeat") + offset)
+        bpm = raw.bpm
 
-    if hand is not None:
-        drum = pulse_curve(hand, fps)
-    elif stem is None:
-        drum = None
-    elif follow:
-        drum = pulse_curve(np.maximum(onset, down.astype(np.float32)), fps)
-    else:
-        drum = pulse_curve(np.maximum(attacks(stem)[1],
-                                 events(event_times(stem, "downbeat") + offset)[1]), fps)
+    drum = stem_db = None
+    if stem is not None:
+        stem_db = fit(stem.rms_db, -120.)
+        ix = np.flatnonzero(stem.onset)
+        drum = pulse_curve(events(ix/fps+offset, stem.onset[ix])[1], fps)
     return replace(aa, duration=duration, bpm=bpm, beat=beat, beat_times=times,
                    downbeat=down, downbeat_times=down_times, onset=onset, onset_times=on_times,
-                   pulse=pulse_curve(strength, fps), beat_strength=strength, drum_pulse=drum,
-                   rms_db=db, drum_db=db if follow else None, stem_db=stem_db, drum_delay=offset,
-                   tempo_map=settings if not auto else None)
+                   onset_values=onset_values,
+                   pulse=pulse_curve(onset, fps), beat_strength=onset, drum_pulse=drum,
+                   rms_db=fit(aa.rms_db, -120.), mix_db=raw.rms_db,
+                   drum_db=stem_db if follow else None, stem_db=stem_db,
+                   drum_delay=offset, tempo_map=settings)
 
 
 def event_times(audio, kind):

@@ -1,0 +1,136 @@
+{
+  "version": 3,
+  "layers": {
+    "background": {
+      "x": 0.5,
+      "y": 0.5,
+      "scale": 1.0,
+      "visible": true
+    },
+    "glow": {
+      "x": 0.26796875,
+      "y": 0.42777777777777776,
+      "scale": 1.0,
+      "visible": true
+    },
+    "grid": {
+      "x": 0.775,
+      "y": 0.49583333333333335,
+      "scale": 1.0,
+      "visible": true
+    },
+    "particles": {
+      "x": 0.5,
+      "y": 0.5,
+      "scale": 1.0,
+      "visible": true
+    },
+    "cover": {
+      "x": 0.775,
+      "y": 0.49583333333333335,
+      "scale": 1.0,
+      "visible": true
+    },
+    "spectrum": {
+      "x": 0.30078125,
+      "y": 0.6430555555555556,
+      "scale": 1.0,
+      "visible": true
+    },
+    "wave": {
+      "x": 0.3,
+      "y": 0.4583333333333333,
+      "scale": 1.0,
+      "visible": true
+    },
+    "title": {
+      "x": 0.29765625,
+      "y": 0.2569444444444444,
+      "scale": 1.0,
+      "visible": true
+    },
+    "artist": {
+      "x": 0.30078125,
+      "y": 0.3638888888888889,
+      "scale": 1.0,
+      "visible": true
+    },
+    "progress": {
+      "x": 0.30078125,
+      "y": 0.8388888888888889,
+      "scale": 1.0,
+      "visible": true
+    }
+  },
+  "mode": "bars",
+  "palette": "crimson",
+  "response": 1.0,
+  "fx": {
+    "theme": "noir",
+    "impact": 0.78,
+    "dispersion": 0.62,
+    "depth": 0.75,
+    "director": 0.74,
+    "opener": 3.6,
+    "intensity": "medium",
+    "align": "left",
+    "font": "modern",
+    "edge_style": "outline",
+    "background": "cover",
+    "image": "",
+    "media_fit": "fill",
+    "media_x": 0.5,
+    "media_y": 0.5,
+    "media_zoom": 1.0,
+    "safe_area_debug": false,
+    "drift": 0.6,
+    "lights": 0.72,
+    "vignette": 0.88,
+    "grid": 0.48,
+    "particles": 0.6,
+    "shake": 0.74,
+    "push": 0.78,
+    "push_threshold": -36.0,
+    "push_curve": [],
+    "push_smoothing": 0.05,
+    "beat_source": "auto",
+    "sync_division": "1/4",
+    "audio_source": "drums",
+    "push_attack": 0.0,
+    "push_sustain": 0.0,
+    "push_decay": null,
+    "midi_notes": [],
+    "midi_events": [],
+    "midi_name": "",
+    "midi_offset": 0.0,
+    "bloom": 0.38,
+    "grain": 0.33,
+    "blur": 0.0,
+    "hue": 0.09,
+    "flash": 0.4,
+    "cover_motion": 0.54,
+    "bass_scale": 0.68,
+    "peaks": 0.74,
+    "trails": 0.52,
+    "text_rise": 0.75,
+    "text_scale": 0.72,
+    "text_edge": 0.46,
+    "text_gradient": 0.22,
+    "text_glow": 0.23,
+    "tracking": 0.88,
+    "intro": 0.8,
+    "outro": 1.5,
+    "typewriter": 0.0,
+    "decay": 0.26,
+    "hold": 0.24,
+    "trail_time": 0.18,
+    "drift_period": 24.0,
+    "shake_period": 0.16,
+    "grain_period": 0.05,
+    "shutter": 0.022,
+    "brightness": 1.0,
+    "contrast": 1.0,
+    "saturation": 1.0,
+    "scene_keys": {}
+  }
+}

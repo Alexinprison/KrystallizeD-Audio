@@ -19,7 +19,8 @@ from krystallized.analysis import analyze_pcm
 from krystallized.effects import Effects, RANGES
 from krystallized.layout import load_layout, preset, save_layout
 from krystallized.media import Track, _ordered_frames
-from krystallized.render import Renderer, _history, _impulses
+from krystallized.render import Renderer, _history
+from krystallized.response import BeatProgram
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "Afterglow.wav"
 
@@ -33,14 +34,15 @@ class MotionTests(unittest.TestCase):
         self.assertLess(whistle.bass[40], .01)
         self.assertGreater(kick.bass[63], kick.bass[83])
         self.assertGreater(kick.beat_strength[0], .5)
-        beat = np.zeros(120, np.float32)
-        beat[4] = 1.
-        pulse = _impulses(beat, 60, .36)
+        def release(decay):
+            fx = Effects(beat_source="trigger", midi_notes=(4/60,), push_attack=.05, decay=decay)
+            return BeatProgram(kick, fx).view.pulse
+        pulse = release(.32)
         self.assertEqual(pulse[4], 0)
         self.assertGreater(pulse[7], .97)
         self.assertTrue((np.diff(pulse[7:]) <= 0).all())
         self.assertEqual(pulse[27], 0)
-        self.assertGreater(_impulses(beat, 60, .72)[23], pulse[23])
+        self.assertGreater(release(.72)[23], pulse[23])
 
     def test_levels_limits_and_zero_switches(self):
         for key, (_, low, high) in RANGES.items():
@@ -84,8 +86,9 @@ class MotionTests(unittest.TestCase):
         aa.spectrum[:] = .16
         aa.spectrum[55] = 1
         aa.bass[:] = .85
-        aa.beat_strength[:] = 0
-        aa.beat_strength[57] = 1
+        aa.onset[:] = 0
+        aa.onset[57] = 1
+        aa.onset_times = np.array([57/60])
         for style in ("bars", "ring"):
             layout = preset(style)
             fx = layout.fx

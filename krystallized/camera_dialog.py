@@ -1,28 +1,26 @@
-"""Camera source, response and envelope editor. All edits stay local until accepted."""
+"""Shared level response and event envelope editor. All edits stay local until accepted."""
 from __future__ import annotations
 
 from bisect import bisect_left
 from dataclasses import replace
-from pathlib import Path
 from time import monotonic
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QMessageBox, QStackedWidget, QWidget,
+    QCheckBox, QDialog, QDoubleSpinBox, QStackedWidget, QWidget,
 )
 
 from .camera_curve import (
     DEFAULT_THRESHOLD, MAX_POINTS, MAX_THRESHOLD, MAX_ZOOM, MIN_THRESHOLD,
-    CAMERA_MODES, camera_decay, default_curve, drum_amplitude, event_amplitude, knots,
+    events, camera_decay, default_curve, drum_amplitude, event_amplitude, knots,
     level_source, meter_db, response,
 )
-from .midi import read_midi
 from .playback import Player
-from .rhythm import BEAT_SOURCES, event_times
+from .rhythm import BEAT_SOURCES
 from .studio_widgets import (
-    ACCENT, BG, INK, MONO, MUTED, TEXT, Choice, Segments, Trackbar, button, font, label, layout, row, rule,
+    ACCENT, BG, INK, MONO, MUTED, TEXT, Choice, Trackbar, button, font, label, layout, row, rule,
 )
 
 
@@ -63,7 +61,7 @@ class _Graph(QWidget):
         self.setMinimumSize(400, 162)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.CrossCursor)
-        self.setAccessibleName("电平与推进幅度曲线")
+        self.setAccessibleName("电平与响应幅度曲线")
         self.set_levels(levels)
 
     def set_levels(self, levels):
@@ -236,7 +234,7 @@ class _Triggers(QWidget):
         self.duration = duration
         self.center = None
         self.setMinimumSize(400, 162)
-        self.setAccessibleName("触发点和镜头推进预览")
+        self.setAccessibleName("触发点和节拍包络预览")
 
     def strip(self):
         return QRectF(56, self.height()-32, self.width()-84, 18)
@@ -244,7 +242,7 @@ class _Triggers(QWidget):
     def length(self):
         d = self.dialog
         tail = (d.attack.value() + d.sustain.value() + d.decay.value())/1000
-        return max(1., self.duration, d.notes[-1] + d.event_offset + max(.5, tail))
+        return max(1., self.duration, d.notes[-1] + max(.5, tail))
 
     def mousePressEvent(self, event):
         if (len(self.dialog.notes) and event.button() == Qt.MouseButton.LeftButton
@@ -266,13 +264,13 @@ class _Triggers(QWidget):
         if not len(d.notes):
             p.setFont(font(15, 600))
             p.setPen(QColor(INK))
-            midi = d.camera_mode == "trigger"
-            p.drawText(self.rect().translated(0, -16), mid, "请选择 .mid 或 .midi 文件" if midi else
-                       f"当前音频没有可用的{CAMERA_MODES[d.camera_mode]}")
+            midi = d.mode == "trigger"
+            p.drawText(self.rect().translated(0, -16), mid, "请在 MIDI 触发编辑器中导入或绘制音符" if midi else
+                       f"当前音频没有可用的{BEAT_SOURCES[d.mode]}标记")
             p.setFont(font(12))
             p.setPen(QColor(MUTED))
-            p.drawText(self.rect().translated(0, 14), mid, "每个 Note On 触发一次推进，同时按下的音符合并。" if midi else
-                       "请先分析音频，或用手动 BPM 设置小节下拍。")
+            p.drawText(self.rect().translated(0, 14), mid, "同一时刻的音符取最大力度。" if midi else
+                       "自动模式可在波形上添加起音，同步模式可手动设置 BPM。")
             p.end()
             return
 
@@ -282,9 +280,9 @@ class _Triggers(QWidget):
         # Initially show a note near the playhead, even on long, sparse files.
         center = self.center
         if center is None:
-            j = bisect_left(d.notes, self.position-d.event_offset)
-            nearest = min(d.notes[max(0, j-1):j+1], key=lambda t: abs(t+d.event_offset-self.position))
-            center = nearest + d.event_offset + span*.25
+            j = bisect_left(d.notes, self.position)
+            nearest = min(d.notes[max(0, j-1):j+1], key=lambda t: abs(t-self.position))
+            center = nearest + span*.25
         left = max(0., min(total-span, center - span*.5))
         strip = self.strip()
         box = QRectF(strip.left(), 16, strip.width(), strip.top()-50)
@@ -296,13 +294,13 @@ class _Triggers(QWidget):
             p.drawLine(QPointF(box.left(), y), QPointF(box.right(), y))
             p.drawLine(QPointF(x, box.top()), QPointF(x, box.bottom()))
             p.setPen(QColor(MUTED))
-            p.drawText(QRectF(0, y-9, 52, 18), mid, f"{MAX_ZOOM*i/4:.2%}")
+            p.drawText(QRectF(0, y-9, 52, 18), mid, f"{i/4:.0%}")
             p.drawText(QRectF(x-38, box.bottom()+6, 76, 18), mid, f"{left+span*i/4:.2f}")
         p.fillRect(strip, QColor("#1b2230"))
         p.fillRect(QRectF(strip.left()+left/total*strip.width(), strip.top(),
                           strip.width()*span/total, strip.height()), QColor("#285350"))
         # Cap paint work at one line per occupied pixel, even for dense scores.
-        notes = np.asarray(d.notes) + d.event_offset
+        notes = np.asarray(d.notes)
         for area, start, length in ((strip, 0., total), (box, left, span)):
             p.setPen(QPen(QColor(_GATE if area == strip else "#825839"), 1.2))
             visible = notes[(notes >= start) & (notes <= start+length)]
@@ -312,10 +310,10 @@ class _Triggers(QWidget):
 
         # Sample the exact same seekable envelope as the renderer.
         path = QPainterPath()
-        scale = box.height() * fx.amount("push")
+        scale = box.height()
         for column in range(int(box.width())+1):
             seconds = left + span*column/box.width()
-            y = box.bottom() - scale*event_amplitude(fx, d.notes, seconds-d.event_offset)
+            y = box.bottom() - scale*event_amplitude(fx, d.notes, seconds, d.weights)
             (path.lineTo if column else path.moveTo)(box.left()+column, y)
         p.setPen(QPen(QColor(ACCENT), 2.2))
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -337,8 +335,9 @@ class CameraDialog(QDialog):
         self.audio = audio
         self.position = position
         self.duration = getattr(audio, "duration", 0.)
-        self.stem = getattr(audio, "drum_db", None) is not None
-        self.independent = False
+        self.mode = fx.beat_source
+        self.stem = (fx.beat_source == "audio" and fx.audio_source == "drums"
+                     and level_source(audio, independent=True) is not None)
         self.source_name = "鼓轨" if self.stem else "原曲"
         song = getattr(parent, "song", None)
         self.drum_path = getattr(parent, "drum_path", None)
@@ -350,26 +349,18 @@ class CameraDialog(QDialog):
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._tick)
         self.finished.connect(self.stop_preview)
-        self.timeline_events = {k: event_times(audio, k) for k in ("downbeat", "onset")}
-
-        self.setWindowTitle("镜头推进")
+        self.notes, self.weights = events(audio, fx)
+        title = "响度响应曲线" if fx.beat_source == "audio" else "节拍响应包络"
+        self.setWindowTitle(title)
         screen = self.screen().availableGeometry()
         self.resize(min(740, screen.width()-32), min(700, screen.height()-62))
         content = layout(self, pad=(22, 14, 22, 14), gap=7)
         head = row(gap=12)
-        head.addWidget(label("镜头推进", INK, 19, 650))
+        head.addWidget(label(title, INK, 19, 650))
         head.addStretch()
-        self.mode = Segments(CAMERA_MODES, self.set_mode)
-        self.mode.setFixedWidth(434)
-        head.addWidget(self.mode)
+        head.addWidget(label(BEAT_SOURCES[fx.beat_source]+"模式   ·   场景和重拍图层共享", ACCENT, 12))
         content.addLayout(head)
         transport = row(gap=8)
-        transport.addWidget(label("节拍判定", TEXT, 12))
-        self.beat_source = Choice(BEAT_SOURCES, lambda _: None)
-        self.beat_source.setAccessibleName("节拍判定")
-        self.beat_source.setToolTip("控制场景的节拍响应和图层重拍，独立于上方镜头模式。")
-        transport.addWidget(self.beat_source)
-        transport.addSpacing(6)
         self.play = button("试听"+self.source_name, self.toggle_preview, kind="quiet", height=30)
         self.play.setEnabled(bool(self.path and self.ffmpeg))
         transport.addWidget(self.play)
@@ -409,7 +400,7 @@ class CameraDialog(QDialog):
         self.follow.setCursor(Qt.CursorShape.PointingHandCursor)
         info.addWidget(self.follow)
         content.addLayout(info)
-        self.amount = self._control(content, "推进峰值", 0., 100., " %")
+        self.amount = self._control(content, "镜头推近", 0., 100., " %")
         self.envelope = QWidget()
         env = layout(self.envelope, gap=6)
         self.attack = self._control(env, "Attack  起势", 0, 2000, " ms")
@@ -435,7 +426,7 @@ class CameraDialog(QDialog):
     def _audio_page(self, audio, position):
         page = QWidget()
         content = layout(page, gap=8)
-        levels = level_source(audio)
+        levels = level_source(audio, source=self.original.audio_source)
         self.current = None
         self.maximum = float(levels.max()) if levels is not None and len(levels) else -120.
         line = row()
@@ -455,13 +446,7 @@ class CameraDialog(QDialog):
         self.hint = label("", MUTED, 12)
         hint_row.addWidget(self.hint)
         hint_row.addStretch()
-        if not self.stem and level_source(audio, independent=True) is not None:
-            self.monitor = Choice({"mix":"原曲 · 镜头", "stem":"鼓轨 · 独立图层"}, self._switch_monitor)
-            self.monitor.setAccessibleName("试听与电平表来源")
-            self.monitor.setToolTip("仅切换试听和电平显示。镜头跟随原曲，独立鼓组图层使用鼓轨。两者共用曲线。")
-            hint_row.addWidget(self.monitor)
-        else:
-            hint_row.addWidget(label(self.source_name+"电平  ·  dBFS", MUTED, 12))
+        hint_row.addWidget(label(self.source_name+"电平  ·  dBFS", MUTED, 12))
         content.addLayout(hint_row)
         self.threshold = self._control(content, "电平阈值", MIN_THRESHOLD, MAX_THRESHOLD, " dBFS")
         return page
@@ -469,23 +454,10 @@ class CameraDialog(QDialog):
     def _trigger_page(self, audio, position):
         page = QWidget()
         content = layout(page, gap=8)
-        self.midi_row = QWidget()
-        source = row(self.midi_row, gap=10)
-        self.pick_midi = button("选择 MIDI…", self.load_midi, "import", kind="quiet")
-        source.addWidget(self.pick_midi)
-        self.file_label = label("", TEXT, 13)
-        source.addWidget(self.file_label, 1)
-        self.remove_midi = button("移除", self.clear_midi)
-        source.addWidget(self.remove_midi)
-        content.addWidget(self.midi_row)
         self.trigger_graph = _Triggers(self, position, getattr(audio, "duration", 0.))
         content.addWidget(self.trigger_graph, 1)
         self.summary = label("", MUTED, 12)
         content.addWidget(self.summary)
-        self.offset_line = QWidget()
-        content.addWidget(self.offset_line)
-        self.offset = self._control(layout(self.offset_line), "MIDI 偏移", -60000, 60000, " ms", centered=True)
-        self.offset.setToolTip("正值延后，负值提前。只移动 MIDI 触发点。")
         return page
 
     def _control(self, content, name, low, high, suffix, *, centered=False):
@@ -526,58 +498,6 @@ class CameraDialog(QDialog):
         content.addLayout(line)
         return spin
 
-    def set_mode(self, mode):
-        self.camera_mode = mode
-        if mode != "audio" and self.independent:
-            self._switch_monitor("mix")
-        self.mode.select(mode)
-        self.pages.setCurrentIndex(int(mode != "audio"))
-        self.smooth_line.setVisible(mode == "audio")
-        self.envelope.setVisible(mode != "audio")
-        self.follow.setVisible(mode != "audio")
-        self.midi_row.setVisible(mode == "trigger")
-        self.offset_line.setVisible(mode == "trigger")
-        self.trigger_graph.center = None
-        self.trigger_graph.position = self.position
-        self.refresh()
-
-    def _switch_monitor(self, source):
-        resume = self.timer.isActive()
-        self.stop_preview()
-        self.monitor.select(source)
-        self.independent = source == "stem"
-        self.source_name = "独立鼓轨" if self.independent else "原曲"
-        self.path = self.drum_path if self.independent else self.mix_path
-        self.play.setText("试听"+self.source_name)
-        self.play.setEnabled(bool(self.path and self.ffmpeg))
-        levels = level_source(self.audio, independent=self.independent)
-        self.maximum = float(levels.max()) if levels is not None and len(levels) else -120.
-        self.graph.set_levels(levels)
-        self._read_time()
-        if resume:
-            self.toggle_preview()
-
-    def load_midi(self, path=None):
-        if path is None:
-            name, _ = QFileDialog.getOpenFileName(self, "选择推进触发点", "", "MIDI (*.mid *.midi *.MID *.MIDI)")
-            if not name:
-                return
-            path = name
-        path = Path(path)
-        try:
-            notes = read_midi(path)
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "无法读取 MIDI", str(exc))
-            return
-        self.midi_name, self.midi_notes = path.name, notes
-        self.trigger_graph.center = None
-        self.refresh()
-
-    def clear_midi(self):
-        self.midi_name, self.midi_notes = "", ()
-        self.offset.setValue(0)
-        self.refresh()
-
     def _link_decay(self, checked):
         if checked:
             self.decay.setValue(self.original.decay*1000)
@@ -588,11 +508,13 @@ class CameraDialog(QDialog):
 
     def reset(self):
         fx = self.original
-        self.midi_name, self.midi_notes = fx.midi_name, fx.midi_notes
         self.trigger_graph.center = None
         self.points = [pair.copy() for pair in fx.push_curve]
-        self.set_mode(fx.camera_mode)
-        self.beat_source.select(fx.beat_source)
+        audio = self.mode == "audio"
+        self.pages.setCurrentIndex(int(not audio))
+        self.smooth_line.setVisible(audio)
+        self.envelope.setVisible(not audio)
+        self.follow.setVisible(not audio)
         self.smoothing.setValue(fx.push_smoothing*1000)
         self.threshold.setValue(fx.push_threshold)
         self.amount.setValue(fx.push*100)
@@ -600,7 +522,6 @@ class CameraDialog(QDialog):
         self.sustain.setValue(fx.push_sustain*1000)
         self.decay.setValue(camera_decay(fx)*1000)
         self.follow.setChecked(fx.push_decay is None)
-        self.offset.setValue(fx.midi_offset*1000)
         self.refresh()
 
     def choose(self, mode):
@@ -623,29 +544,18 @@ class CameraDialog(QDialog):
     def zoom(self):
         return MAX_ZOOM * replace(self.original, push=self.amount.value()/100).amount("push")
 
-    @property
-    def notes(self):
-        if self.camera_mode == "trigger":
-            return self.midi_notes
-        return self.timeline_events.get(self.camera_mode, ())
-
-    @property
-    def event_offset(self):
-        return self.offset.value()/1000 if self.camera_mode == "trigger" else 0.
-
     def _read_time(self):
         mins, secs = divmod(self.position, 60)
         self.clock.setText(f"{int(mins):02}:{secs:06.3f}")
-        if self.camera_mode == "audio":
-            self.current = meter_db(self.audio, self.position, independent=self.independent)
+        if self.mode == "audio":
+            self.current = meter_db(self.audio, self.position, source=self.original.audio_source)
             if self.current is not None:
-                signal = drum_amplitude(self.audio, replace(self.original, **self.values), self.position,
-                                        independent=self.independent)
-                dest = "独立图层缩放" if self.independent else f"推近 {self.zoom()*signal:.2%}"
+                signal = drum_amplitude(self.audio, replace(self.original, **self.values), self.position)
+                dest = f"推近 {self.zoom()*signal:.2%}"
                 self.readout.setText(f"{self.source_name}  {self.current:.1f} dBFS    ·    最高 {self.maximum:.1f} dBFS"
                                      f"    ·    输出 {signal:.1%}    ·    {dest}")
             else:
-                self.readout.setText("请先分析音频。启用「动画跟随鼓组」后使用鼓轨电平。")
+                self.readout.setText("当前没有可用的音频电平。")
             self.meter.update()
             self.graph.update()
         else:
@@ -701,30 +611,10 @@ class CameraDialog(QDialog):
             self.stop_preview()
 
     def refresh(self):
-        trigger = self.camera_mode == "trigger"
-        self.confirm.setEnabled(not trigger or bool(self.midi_notes))
-        self.peak.setText(f"满幅推近 {self.zoom():.2%}")
+        self.peak.setText(f"满幅推近 {self.zoom():.2%}  ·  响应强度为 100% 时")
         self._read_time()
-        if trigger:
-            self.remove_midi.setVisible(bool(self.midi_notes))
-            self.file_label.setToolTip(self.midi_name)
-            self.file_label.setText(self.file_label.fontMetrics().elidedText(
-                self.midi_name, Qt.TextElideMode.ElideMiddle, 290))
-            if self.midi_notes:
-                offset = self.offset.value()/1000
-                duration = self.trigger_graph.duration
-                first = bisect_left(self.midi_notes, -offset)
-                outside = duration and (first == len(self.midi_notes) or self.midi_notes[first]+offset >= duration)
-                hint = "曲内没有触发点，请调整偏移。" if outside else "橙线标记音符，点击时间条切换预览"
-                self.summary.setText(f"{len(self.midi_notes)} 个触发点   ·   "
-                                     f"{self.midi_notes[0]+offset:.3f} – {self.midi_notes[-1]+offset:.3f} 秒"
-                                     f"   ·   {hint}")
-            else:
-                self.summary.setText("按文件中的速度变化读取全部音轨。偏移为正时延后，为负时提前。")
-            self.trigger_graph.update()
-        elif self.camera_mode != "audio":
-            kind = "小节第一拍" if self.camera_mode == "downbeat" else "瞬态起点"
-            self.summary.setText(f"{len(self.notes)} 个{kind}    ·    橙线标记触发位置，点击时间条切换预览")
+        if self.mode != "audio":
+            self.summary.setText(f"{len(self.notes)} 个触发点    ·    橙线标记触发位置，点击时间条切换预览")
         else:
             mode = ("default" if not self.points else "linear" if self.points == [[0., 1.]]
                     else "strong" if self.points == _STRONG and self.threshold.value() == -18.
@@ -733,17 +623,9 @@ class CameraDialog(QDialog):
             self.hint.setText("紫点为实时输入。点击加点，拖动调整，右键删除。")
             self.graph.update()
 
-    def accept(self):
-        if self.camera_mode == "trigger" and not self.midi_notes:
-            return
-        super().accept()
-
     @property
     def values(self):
-        return dict(camera_mode=self.camera_mode, beat_source=self.beat_source.currentData(),
-                    push_smoothing=self.smoothing.value()/1000,
-                    midi_notes=self.midi_notes, midi_name=self.midi_name,
-                    midi_offset=self.offset.value()/1000,
+        return dict(push_smoothing=self.smoothing.value()/1000,
                     push=self.amount.value()/100,
                     push_attack=self.attack.value()/1000,
                     push_sustain=self.sustain.value()/1000,

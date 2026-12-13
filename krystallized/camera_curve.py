@@ -1,7 +1,7 @@
-"""Seekable level mapping and beat, onset or MIDI envelopes for camera zoom."""
+"""Seekable dynamics shared by camera, scene lighting and layer animation."""
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from functools import lru_cache
 import math
 
@@ -14,23 +14,22 @@ MIN_THRESHOLD = -60.
 MAX_THRESHOLD = -1.
 MAX_POINTS = 32
 MAX_ZOOM = .035
-CAMERA_MODES = {"audio": "Audio · 电平", "downbeat": "下拍", "onset": "起音", "trigger": "MIDI"}
 
 
 def validate_curve(threshold, points):
     if type(threshold) not in (float, int) or not MIN_THRESHOLD <= threshold <= MAX_THRESHOLD:
-        raise ValueError("鼓组推进阈值应在 −60 到 −1 dBFS 之间。")
+        raise ValueError("响度阈值应在 −60 到 −1 dBFS 之间。")
     if not isinstance(points, list) or len(points) > MAX_POINTS:
-        raise ValueError(f"镜头推进曲线最多支持 {MAX_POINTS} 个控制点。")
+        raise ValueError(f"响度响应曲线最多支持 {MAX_POINTS} 个控制点。")
     prev = MIN_THRESHOLD
     for pair in points:
         if (not isinstance(pair, list) or len(pair) != 2
                 or type(pair[0]) not in (float, int) or not prev < pair[0] <= 0
                 or type(pair[1]) not in (float, int) or not 0 <= pair[1] <= 1):
-            raise ValueError("镜头推进曲线需按电平递增，幅度应在 0 到 1 之间。")
+            raise ValueError("响度响应曲线需按电平递增，幅度应在 0 到 1 之间。")
         prev = pair[0]
     if points and prev != 0:
-        raise ValueError("镜头推进曲线的最后一点应在 0 dBFS。")
+        raise ValueError("响度响应曲线的最后一点应在 0 dBFS。")
 
 
 def default_curve(threshold):
@@ -56,36 +55,69 @@ def camera_decay(fx):
     return fx.decay if fx.push_decay is None else fx.push_decay
 
 
-def event_amplitude(fx, notes, t):
-    """Maximum of all active Note On envelopes, independent of playback order.
+def event_amplitude(fx, notes, t, strengths=None, start=-math.inf):
+    """Maximum of active, velocity-weighted envelopes at an exact song time."""
+    decay = camera_decay(fx)
+    first = bisect_left(notes, max(start, t-fx.push_attack-fx.push_sustain-decay)-1e-10)
+    last = bisect_right(notes, t+1e-10)
+    peak = 0.
+    for i in range(last-1, first-1, -1):
+        age = max(0., t - notes[i])
+        if age < fx.push_attack:
+            phase = 1. - age / fx.push_attack
+        else:
+            phase = min(1., max(0., age-fx.push_attack-fx.push_sustain)/decay)
+        strength = 1. if strengths is None else float(strengths[i])
+        peak = max(peak, strength * (.5 + .5*math.cos(math.pi*phase)))
+        if peak == 1.:
+            break
+    return peak
 
-    As every note has the same peak, only the latest note to reach its
-    plateau and the earliest note still attacking can produce this maximum.
-    """
-    peak_time = t - fx.push_attack
-    # Allow roundoff at exact onsets, e.g. 0.3 - 0.1.
-    split = bisect_right(notes, peak_time + 1e-10)
-    phase = 1.
-    if split:
-        age = peak_time - notes[split-1]
-        if age <= fx.push_sustain:
-            return 1.
-        phase = min(1., (age - fx.push_sustain) / camera_decay(fx))
-    if fx.push_attack and split < len(notes) and notes[split] < t:
-        phase = min(phase, (notes[split] - peak_time) / fx.push_attack)
-    return .5 + .5*math.cos(math.pi*phase)
+
+def events(audio, fx, mode=None):
+    """Share the same unquantised timestamps with both editors and rendering."""
+    mode = mode or fx.beat_source
+    if mode == "trigger":
+        if fx.midi_events:
+            notes = np.asarray(fx.midi_events)
+            # A simultaneous chord is one visual hit at the strongest velocity.
+            times, indices = np.unique(notes[:, 0], return_inverse=True)
+            values = np.zeros(len(times))
+            np.maximum.at(values, indices, notes[:, 2]/127)
+        else:
+            times = np.asarray(fx.midi_notes)
+            values = np.ones(len(times))
+        times = times + fx.midi_offset
+        keep = (times >= 0) & (times < getattr(audio, "duration", math.inf))
+        return times[keep], values[keep]
+    elif mode == "sync" and audio is not None:
+        from .beat_grid import sync_times
+        times = sync_times(audio, division=fx.sync_division)
+    elif mode == "auto" and audio is not None:
+        times = np.asarray(event_times(audio, "onset"))
+        if getattr(audio, "onset_values", None) is not None:
+            return times, audio.onset_values
+        indices = np.clip(np.rint(times*audio.fps).astype(int), 0, len(audio.onset)-1)
+        return times, audio.onset[indices]
+    else:
+        times = np.empty(0)
+    return times, np.ones(len(times))
 
 
 def trigger_amplitude(fx, seconds):
-    return event_amplitude(fx, fx.midi_notes, seconds - fx.midi_offset)
+    notes, weights = events(None, fx, "trigger")
+    return event_amplitude(fx, notes, seconds, weights)
 
 
-def level_source(audio, *, independent=False):
-    """Read the active track, or the isolated stem for independent drum layers."""
-    db = getattr(audio, "drum_db", None)
-    if independent:
-        return db if db is not None else getattr(audio, "stem_db", None)
-    return db if db is not None else getattr(audio, "rms_db", None)
+def level_source(audio, *, independent=False, source="drums"):
+    """An explicitly drum-driven layer remains silent until a stem is present."""
+    stem = getattr(audio, "stem_db", None)
+    if stem is None:
+        stem = getattr(audio, "drum_db", None)
+    if independent or (source == "drums" and stem is not None):
+        return stem
+    mix = getattr(audio, "mix_db", None)
+    return mix if mix is not None else getattr(audio, "rms_db", None)
 
 
 def _sample(db, pos):
@@ -95,8 +127,8 @@ def _sample(db, pos):
     return float(db[left]) + (pos-left)*(float(db[left+1])-float(db[left]))
 
 
-def meter_db(audio, seconds, *, independent=False):
-    db = level_source(audio, independent=independent)
+def meter_db(audio, seconds, *, independent=False, source="drums"):
+    db = level_source(audio, independent=independent, source=source)
     if db is None:
         return None
     pos = round((seconds - audio.drum_delay)*audio.fps, 9)
@@ -117,7 +149,7 @@ def drum_amplitude(audio, fx, seconds, *, independent=False):
     Audio has no gate-triggered pulse, peak hold, attack or release. The same
     mapping drives the editor meter, layer scaling, shutter and video samples.
     """
-    db = level_source(audio, independent=independent)
+    db = level_source(audio, independent=independent, source=fx.audio_source)
     if db is None:
         return None
     pos = round((seconds - audio.drum_delay)*audio.fps, 9)
@@ -141,9 +173,26 @@ def drum_amplitude(audio, fx, seconds, *, independent=False):
     return current
 
 
+def level_curve(audio, fx):
+    """Vector equivalent of drum_amplitude for the overview and accumulated motion."""
+    db = level_source(audio, source=fx.audio_source)
+    if db is None:
+        return np.zeros_like(audio.rms)
+    x = np.arange(len(db))
+    position = np.round(x - audio.drum_delay*audio.fps, 9)
+    if fx.push_smoothing:
+        y = response(db, fx.push_threshold, fx.push_curve)
+        weights = _weights(audio.fps, fx.push_smoothing)
+        y = np.convolve(np.pad(y, (len(weights)-1, 0), mode="edge"), weights, mode="valid")
+        values = np.interp(position, x, y)
+    else:
+        values = response(np.interp(position, x, db), fx.push_threshold, fx.push_curve)
+    values[(position < 0) | (position >= len(db))] = 0.
+    return values
+
+
 def camera_amplitude(audio, fx, seconds):
-    if fx.camera_mode == "trigger":
-        return trigger_amplitude(fx, seconds)
-    if fx.camera_mode in ("downbeat", "onset"):
-        return event_amplitude(fx, event_times(audio, fx.camera_mode), seconds)
-    return drum_amplitude(audio, fx, seconds)
+    if fx.beat_source == "audio":
+        return drum_amplitude(audio, fx, seconds)
+    notes, weights = events(audio, fx)
+    return event_amplitude(fx, notes, seconds, weights)

@@ -3,7 +3,7 @@
 Run with the project Python. To render the animated mix, use
 python -m krystallized export krystallized/assets/Untitled.mp3 build/Freestyle.mp4 \
     --template examples/Remix.json --drum-track krystallized/assets/drum.mp3 \
-    --drum-offset -1 --bpm 150 --first-beat 0.027 \
+    --beat-source auto --drum-offset -1 --bpm 150 --first-beat 0.027 \
     --profile final --audio aac --force
 """
 from __future__ import annotations

@@ -19,7 +19,7 @@ from krystallized.effects import SCENE_RANGES, Effects
 from krystallized.layout import load_layout, save_layout, theme_preset
 from krystallized.media import Track
 from krystallized.medley import Medley
-from krystallized.preflight import _empty
+from krystallized.analysis import empty_analysis as _empty
 from krystallized.project import Project
 from krystallized.render import Renderer
 from krystallized.scene_keys import record, sample, sample_scene
@@ -86,21 +86,21 @@ class SceneKeyTests(unittest.TestCase):
 
     def test_animated_decay_matches_cached_envelope_without_scanning_song(self):
         audio = _empty(30)
-        audio.beat_strength = np.random.default_rng(28).random(len(audio.rms), dtype=np.float32)
+        audio.onset = np.random.default_rng(28).random(len(audio.rms), dtype=np.float32)
         layout = theme_preset()
         layout.composition = []
         layout.fx.scene_keys = {"decay": [[0., .08], [1., 1.2]]}
         args = (audio, Track("Test", "", None))
         animated = Renderer(*args, layout, (160, 90))
         for t in (0, .034, 29.994, 3.323, 26.1, 2.14, 30):
-            with patch("krystallized.render._impulses", side_effect=AssertionError("full scan")):
+            with patch("krystallized.response.BeatProgram._motion_view", side_effect=AssertionError("full scan")):
                 animated.frame(t)
-            static = sample_scene(layout, t/audio.duration)
-            static.fx.scene_keys = {}
-            comparison = Renderer(*args, static, (160, 90))
-            comparison.frame(t)
             for offset in (-.04, 0, .04):
-                self.assertEqual(animated._envelope(t+offset), comparison._envelope(t+offset))
+                at = t+offset
+                static = sample_scene(layout, at/audio.duration)
+                static.fx.scene_keys = {}
+                comparison = Renderer(*args, static, (160, 90))
+                self.assertEqual(animated._envelope(at), comparison._envelope(at))
 
     def test_cli_excerpt_keeps_song_time_and_explicit_override(self):
         with tempfile.TemporaryDirectory() as folder:

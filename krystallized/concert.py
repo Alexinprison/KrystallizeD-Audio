@@ -1,4 +1,4 @@
-"""Composition and layer ordering for the three concert treatments."""
+"""Composition and layer ordering for concert scenes."""
 from __future__ import annotations
 
 import math
@@ -10,11 +10,16 @@ from .artwork import theme_art
 from .atmosphere import Atmosphere, Score
 from .lens import Lens
 from .signal_art import arc, meters
+from .stage_accents import EXTRA_COLORS, candy_sleeve, noir_sleeve
 from .tempo_display import reading
 from .stage_type import overture, titles
 
 
 def _jacket(rgb, box, c, fx, primary):
+    if fx.theme == "sugar":
+        return candy_sleeve(rgb, box, c, primary)
+    if fx.theme == "noir":
+        return noir_sleeve(rgb, box, c, primary)
     l,t,r,b = box
     u = (r-l)/354
     outer = max(2,round(13*u))
@@ -85,8 +90,9 @@ class Stage:
             if not ring and fx.theme == "eclipse":
                 self.lens.draw(rgb,boxes["wave"],t,aa.wave[i],aa.spectrum[i],bass,pulse,fx)
             else:
-                arc(rgb,boxes["wave"],aa,i,c,fx,layout.response,
-                    primary if fx.theme=="voltage" else (56,206,255))
+                tinted = layout.palette in EXTRA_COLORS or fx.theme in ("sugar", "noir")
+                tint = primary if tinted or fx.theme=="voltage" else (56,206,255)
+                arc(rgb,boxes["wave"],aa,i,c,fx,layout.response,tint,accent if tinted else None)
         if "cover" in boxes:
             art = track.cover or theme_art(fx.theme)
             renderer._cover(rgb,boxes["cover"],t,pulse,art,stretch)
@@ -108,4 +114,4 @@ class Stage:
                                 (252,254,255),max(1,round(radius*.017)),cv2.LINE_AA)
                 renderer._spectrum(rgb,boxes["spectrum"],i,stretch)
             else:
-                meters(rgb,boxes["spectrum"],aa,i,c,fx,layout.response,self.score.reference,accent)
+                meters(rgb,boxes["spectrum"],aa,i,c,fx,layout.response,self.score.reference,palette)

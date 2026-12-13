@@ -48,11 +48,28 @@ class Analysis:
     # Independent drum layers can listen to the stem even while the rest of
     # the scene uses the mix. This aliases drum_db when following drums.
     stem_db: np.ndarray | None = None
+    mix_db: np.ndarray | None = None
+    onset_values: np.ndarray | None = None
 
     @cached_property
     def tempo_sections(self):
         from .tempo_display import detected_sections
         return detected_sections(self.beat_times, self.bpm)
+
+
+def empty_analysis(duration: float) -> Analysis:
+    # No PCM or FFT buffers are needed to place artwork. The repeated views
+    # keep the existing frame-index contract while storing just two scalars.
+    n = max(1, math.ceil(60*duration))
+    zero = np.array(0., np.float32)
+    silence = np.broadcast_to(zero, (n,))
+    matrix = np.broadcast_to(zero, (n, 64))
+    return Analysis(
+        duration=duration, bpm=0., fps=60, wave=matrix, spectrum=matrix,
+        rms=silence, onset=silence, beat=np.broadcast_to(False, (n,)),
+        pulse=silence, centroid=silence, chroma=np.broadcast_to(zero, (n, 12)),
+        bass=silence, beat_strength=silence,
+    )
 
 
 _RATE = 24000

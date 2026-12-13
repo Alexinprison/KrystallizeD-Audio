@@ -10,6 +10,7 @@ import numpy as np
 from .artwork import theme_art
 from .background import VideoFrames, frame_media, framing
 from .scene import _load_image
+from .stage_accents import EXTRA_COLORS, confetti, halo_grid, plate as tinted_plate
 
 # Work at half 720p. Subpixel filtering, depth of field, light shafts and
 # wavelength separation apply to the scenery only, never the small annotations.
@@ -69,11 +70,8 @@ class Score:
         i, t, bass, pulse, response = int(i), float(t), float(bass), float(pulse), float(response)
         j = int(self.indices[i])
         age = t-j/self.fps if j >= 0 else 99.
-        strength = min(1., float(aa.beat_strength[j])*response) if j >= 0 else 0.
-        accent = strength * (1-smooth(age/.20))
         lift = float(self.lift[i])
-        hit = min(1., .48*pulse + .6*accent + .27*pulse*bass)
-        hit *= fx.amount("impact")
+        hit = pulse * fx.amount("impact")
         phase = (self.beats[i] if self.beats[i] else int(t/self.period)) // 8
         # Cross-light alternate eight-beat phrases. Smooth over the last hit.
         if aa.bpm > 0:
@@ -132,6 +130,8 @@ class Atmosphere:
         if fx.theme == "eclipse":
             grey = cv2.cvtColor(p, cv2.COLOR_RGB2GRAY)
             p = cv2.addWeighted(p, .17, cv2.cvtColor(grey, cv2.COLOR_GRAY2RGB), .83, 0)
+        if box and palette in EXTRA_COLORS.values() and fx.background in ("cover", "gradient"):
+            p = tinted_plate(p, _U, _V, palette)
         # Multi-scale radial integration of the actual artwork. One cache per
         # composition, unlike a per-frame stack of zoomed full HD frames.
         sums = np.zeros_like(p, np.float32)
@@ -164,6 +164,10 @@ class Atmosphere:
             lightness *= 1.73
         elif fx.theme == "eclipse":
             lightness *= .48
+        elif fx.theme == "sugar":
+            lightness = .52+.12*power+.16*hit
+        elif fx.theme == "noir":
+            lightness = .48+.21*power+.29*hit
         mix = .09 + .60*hit + .088*power
         scene = cv2.addWeighted(self.plate, (1-mix)*lightness, self.streak, mix*lightness*1.6, 0)
         split = fx.amount("dispersion")*(.003+.042*hit+.008*c.bass)
@@ -185,6 +189,13 @@ class Atmosphere:
                 factor = .47+.32*power
                 bg = cv2.addWeighted(bg,factor,self.frost,.07,0)
                 cv2.add(bg, (1,5,13,0), dst=bg)
+            elif fx.theme == "sugar":
+                bg = cv2.addWeighted(bg,.55,self.frost,.30+.07*hit,0)
+            elif fx.theme == "noir":
+                # The moving slit cuts through the smoky red dial.
+                slit = _U+.36*_V-.43-.23*math.sin(.34*c.travel)
+                halo = np.exp(-860*slit*slit)*(.12+.18*hit)
+                cv2.add(bg,cv2.convertScaleAbs(halo[:,:,None]*np.asarray(primary)),dst=bg)
             else:
                 # A pair of angled smoked-glass panels catch separate moving
                 # streaks of light on their bevels.
@@ -220,6 +231,8 @@ class Atmosphere:
         return rgb
 
     def _mesh(self, rgb, box, c, color, fx):
+        if fx.theme in ("sugar", "noir"):
+            return halo_grid(rgb, box, c, color, fx)
         l,t,r,b = box
         u,z = _FIELD_X,_FIELD_Z
         speed = c.travel*fx.amount("depth")
@@ -244,6 +257,8 @@ class Atmosphere:
                 rgb[vy, np.minimum(vx+1,self.size[0]-1)] = np.minimum(255, rgb[vy,vx]*.90)
 
     def _particles(self, rgb, box, c, accent, fx):
+        if fx.theme in ("sugar", "noir"):
+            return confetti(rgb, box, c, accent, fx)
         # Camera-relative particles with depth-dependent parallax and velocity.
         l,t,r,b = box
         angle, distance, z0, size, phase, hue = _SOURCES
