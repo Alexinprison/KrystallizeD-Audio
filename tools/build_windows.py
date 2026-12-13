@@ -54,6 +54,12 @@ def app_files():
         yield package / "assets" / name
     for name in MODEL_FILES:
         yield package / "models" / name
+    # Integrated packages; the portable app entry adds app/ to sys.path.
+    for name in ("krysforge", "krys_integration"):
+        for path in (ROOT / name).rglob("*.py"):
+            if path.is_file() and "__pycache__" not in path.parts:
+                yield path
+    yield from (ROOT / "krysforge" / "assets" / "thumbs").glob("*.png")
 
 
 def copy_application(folder: Path) -> None:
@@ -144,6 +150,7 @@ def check_release(folder: Path) -> None:
     check_model_paths(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
     verify_models(folder / "app/krystallized/models")
     for item in ("app/launch.py", "app/krystallized/studio.py", "README.md",
+                 "LICENSE", "THIRD_PARTY_NOTICES.md",
                  "app/krystallized/assets/preview.npz",
                  "runtime/Qt-LGPL-3.txt", "runtime/FFmpeg-GPL-3.txt", "runtime/NOTICE.md"):
         if not (folder / item).is_file():
@@ -220,6 +227,8 @@ def build(output: Path, *, runtime: Path | None = None, launcher: Path | None = 
         shutil.copy2(TOOLS / "windows_app.py", stage / "app/launch.py")
         prepare_examples(stage / "examples", sample_video)
         write_guides(stage)
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            shutil.copy2(ROOT / name, stage / name)
         check_release(stage)
         if output.exists():
             output.rmdir()  # Never discard existing files, including concurrent additions.

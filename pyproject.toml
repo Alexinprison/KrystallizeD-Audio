@@ -12,16 +12,19 @@ dynamic = ["dependencies"]
 
 [project.scripts]
 krystallized = "krystallized.__main__:main"
+krysforge = "krysforge.cli:main"
 
 [tool.setuptools]
 include-package-data = false
-packages = ["krystallized", "krystallized.fonts"]
+packages = ["krystallized", "krystallized.fonts", "krys_integration",
+            "krysforge", "krysforge.ui"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools.package-data]
 "krystallized.fonts" = ["*.ttf", "*.txt", "README.md"]
+"krysforge" = ["assets/thumbs/*.png"]
 
 krystallized = [
     "assets/Untitled.mp3", "assets/drum.mp3", "assets/app.ico",

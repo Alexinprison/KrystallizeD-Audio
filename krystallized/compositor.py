@@ -17,6 +17,7 @@ from .background import VideoFrames
 from .composition import RANGES
 from .camera_curve import drum_amplitude
 from .effects import Effects
+from .color_grade import active as grade_active, grade_array, grade_image, key as grade_key
 from .field_art import FieldArt
 from .instruments import Instruments
 from .tempo_display import reading, flip
@@ -317,6 +318,7 @@ class Compositor:
         self.lens=Lens()
         self.travel=np.cumsum(.4*analysis.rms+.9*analysis.pulse,dtype=np.float64)/analysis.fps
         self.cache={}
+        self._fx=None
 
     def tile(self,e,size,i,t,bass,pulse,cover,under):
         w,h=size
@@ -327,16 +329,23 @@ class Compositor:
             if e.kind == "background" and e.style == "video" and e.image:
                 art = self.video.frame(e.image, t)
             pixels=self.field.draw(e,size,t,t*.34+float(self.travel[i]),bass,pulse,art)
+            if e.kind == "background":
+                grade = getattr(self._fx, "background_grade", {})
+                if grade_active(grade):
+                    pixels = grade_array(pixels, grade)
             mask=np.full((h,w),255,np.uint8) if e.kind=="background" else None
             return pixels,mask
         if e.kind in ("cover","image"):
             source=read_picture(e.image) if e.kind=="image" and e.image else cover
-            key=(e.uid,id(source),size,e.style,e.thickness,e.smooth,e.color,e.color2,round(e.glow,2))
+            grade = getattr(self._fx, "cover_grade", {}) if e.kind == "cover" else {}
+            key=(e.uid,id(source),size,e.style,e.thickness,e.smooth,e.color,e.color2,
+                 round(e.glow,2),grade_key(grade))
             entry=self.cache.get(e.uid)
             if entry is None or entry[0]!=key:
                 if len(self.cache)>=12:
                     self.cache.pop(next(iter(self.cache)))
-                self.cache[e.uid]=key,_stamp(size,source,e),source
+                art = grade_image(source, grade) if grade_active(grade) else source
+                self.cache[e.uid]=key,_stamp(size,art,e),art
             return self.cache[e.uid][1]
         if e.kind=="text":
             style = e.font, e.align, e.color, e.color2, e.smooth, e.thickness, round(e.glow, 2)
@@ -378,6 +387,7 @@ class Compositor:
 
     def render(self,items,t,i,bass,pulse,cover,fx=None):
         W,H=self.size
+        self._fx=fx
         canvas=np.zeros((H,W,3),np.uint8)
         layers=(modulate(item.pose(t/self.duration),self.aa,i,t,pulse,fx) for item in items if item.visible)
         self.paint(canvas,layers,t,i,bass,pulse,cover)

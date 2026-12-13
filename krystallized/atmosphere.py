@@ -1,4 +1,4 @@
-"""Audio-directed backplates, camera-space particles and light refraction."""
+﻿"""Audio-directed backplates, camera-space particles and light refraction."""
 from __future__ import annotations
 
 import math
@@ -9,6 +9,7 @@ import numpy as np
 
 from .artwork import theme_art
 from .background import VideoFrames, frame_media, framing
+from .color_grade import active as grade_active, grade_array, key as grade_key
 from .scene import _load_image
 from .stage_accents import EXTRA_COLORS, confetti, halo_grid, plate as tinted_plate
 
@@ -111,13 +112,17 @@ class Atmosphere:
         else:
             src = None
         crop = framing(fx) if fx.background in ("image", "video") else {}
-        key = (box, fx.theme, palette, id(src), fx.amount("vignette"), tuple(crop.values()))
+        grade = (getattr(fx, "background_grade", {}) if fx.background in ("image", "video", "cover") else {})
+        key = (box, fx.theme, palette, id(src), fx.amount("vignette"),
+               tuple(crop.values()), grade_key(grade))
         if self._key == key:
             return
         self._key, self._source = key, src
         if src is not None:
             plate = frame_media(src, (W,H), **crop)
             p = np.asarray(plate)
+            if grade_active(grade):
+                p = grade_array(p, grade)
         else:
             p = np.full((H,W,3), palette[0], np.uint8)
             if box:
@@ -280,3 +285,4 @@ class Atmosphere:
         widths = np.maximum(1,np.rint((r-l)/1400*size[visible]**2/z[visible])).astype(int)
         for (x0,y0,x1,y1), tint, pen in zip(xy, colors.tolist(), widths.tolist()):
             cv2.line(rgb,(x0,y0),(x1,y1),tint,pen,cv2.LINE_AA,4)
+

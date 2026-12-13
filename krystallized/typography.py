@@ -182,14 +182,15 @@ def _animation(seconds, duration, pulse, fx):
     return arrival * departure, (1 - arrival) * fx.amount("text_rise"), scale
 
 
-def _label(img, box, text, title, fx, opacity, rise, scale, reveal, primary, accent):
+def _label(img, box, text, title, fx, opacity, rise, scale, reveal, primary, accent,
+           custom=""):
     text = unicodedata.normalize("NFC", " ".join(text.split())[:300])
     if not text or opacity <= 0 or reveal <= 0:
         return
     l, t, r, b = box
     unit = (b - t) / (80 if title else 46)
     line = _line(text, title, fx.font, r-l, b-t, 0 if title else fx.amount("tracking"),
-                 os.environ.get("KRYSTALLIZED_FONT"))
+                 custom or os.environ.get("KRYSTALLIZED_FONT"))
     visible = math.ceil(len(line[1]) * reveal)
     tile, margin = _sprite(line, visible, unit, title, fx.edge_style, fx.amount("text_edge"),
                            fx.amount("text_gradient") if title else 0,
@@ -245,7 +246,8 @@ def draw_type(img, boxes, track, seconds, duration, pulse, fx, primary, accent, 
     for key in ("title", "artist"):
         if key in boxes:
             title = key == "title"
+            custom = getattr(fx, "title_font" if title else "artist_font", "")
             _label(img, boxes[key], getattr(track, key), title, fx, opacity, rise,
-                   scale if title else 1., reveal, primary, accent)
+                   scale if title else 1., reveal, primary, accent, custom)
     if "progress" in boxes:
         _progress(img, boxes["progress"], seconds, duration, accent)

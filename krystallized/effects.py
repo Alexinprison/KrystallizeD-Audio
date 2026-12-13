@@ -8,6 +8,7 @@ from pathlib import Path
 from PIL import Image
 
 from .background import MEDIA, validate_framing, video_duration
+from .color_grade import validate_grade
 
 from .beat_grid import DIVISIONS
 from .camera_curve import DEFAULT_THRESHOLD, validate_curve
@@ -101,6 +102,12 @@ class Effects:
     contrast: float = _control("对比度", 1., 0., 2.)
     saturation: float = _control("饱和度", 1., 0., 2.)
     scene_keys: dict[str, list[list[float | str]]] = field(default_factory=dict)
+    # 整合版扩展：素材调色与本地字体。空值不会写入模板，旧版模板可直接读取。
+    cover_grade: dict = field(default_factory=dict)
+    background_grade: dict = field(default_factory=dict)
+    motion_grade: dict = field(default_factory=dict)
+    title_font: str = ""
+    artist_font: str = ""
 
     def amount(self, name: str) -> float:
         # Letter spacing is a typographic metric, independent of the motion preset.
@@ -159,6 +166,22 @@ class Effects:
             raise ValueError("无效的特效、排版或背景选项。")
         self._validate_camera()
         validate_tracks(self.scene_keys, SCENE_RANGES)
+        for name, label in (("cover_grade", "封面调色"),
+                            ("background_grade", "背景调色"),
+                            ("motion_grade", "画面调色")):
+            validate_grade(getattr(self, name), label)
+        for name in ("title_font", "artist_font"):
+            value = getattr(self, name)
+            if type(value) is not str or len(value) > 4096:
+                raise ValueError("字体路径无效。")
+            if value:
+                font = Path(value).expanduser()
+                if directory and not font.is_absolute():
+                    candidate = directory / font
+                    if candidate.is_file():
+                        font = candidate
+                if font.is_file():
+                    setattr(self, name, str(font.resolve()))
         for key, (label, lo, hi) in RANGES.items():
             value = getattr(self, key)
             if type(value) not in (float, int) or not lo <= value <= hi:
