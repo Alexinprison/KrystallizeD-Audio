@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PIL import Image
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox, QWidget
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox, QPushButton, QWidget
 
 from .background import FITS, VIDEO_EXTENSIONS, VideoFrames, frame_media, framing, placement, video_duration
 from .compositor import read_picture
@@ -24,14 +24,24 @@ def _clamp(x):
 class CropCanvas(QWidget):
     zoom = Signal(int)
 
-    def __init__(self, image, ratio, values):
+    def __init__(self, image, ratio, values, image_layer=False):
         super().__init__()
         self.image, self.ratio, self.values = image, ratio, values
         self.drag = None
         self.grid = True
+        self.image_layer = image_layer
+        if image_layer:
+            tile = QPixmap(20, 20)
+            tile.fill(QColor("#303849"))
+            brush = QPainter(tile)
+            for corner in (0, 10):
+                brush.fillRect(corner, corner, 10, 10, QColor("#444e60"))
+            brush.end()
+            self.checkerboard = QBrush(tile)
         self.setMinimumSize(235, 128)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setToolTip("拖动画面移动取景范围。滚轮缩放，双击居中。")
+        self.setToolTip("拖动或用方向键移动取景范围。滚轮缩放，双击居中。")
 
     def frame(self):
         width = max(1, min(self.width()-32, (self.height()-32)*self.ratio))
@@ -45,7 +55,13 @@ class CropCanvas(QWidget):
         p.drawRoundedRect(self.rect(), 9, 9)
         frame = self.frame()
         size = max(1, round(frame.width())), max(1, round(frame.height()))
-        p.drawImage(frame, pil_image(frame_media(self.image, size, **self.values)))
+        if self.image_layer:
+            p.fillRect(frame, self.checkerboard)
+            tile = frame_media(self.image, size, **self.values, preserve_alpha=True)
+            data = tile.tobytes()
+            p.drawImage(frame, QImage(data, *size, size[0]*4, QImage.Format.Format_RGBA8888))
+        else:
+            p.drawImage(frame, pil_image(frame_media(self.image, size, **self.values)))
         if self.grid:
             p.setPen(QPen(QColor(255,255,255,88), 1.))
             for f in (1/3,2/3):
@@ -87,18 +103,31 @@ class CropCanvas(QWidget):
         self.zoom.emit(round(100*self.values["media_zoom"]*1.08**(event.angleDelta().y()/120)))
         event.accept()
 
+    def keyPressEvent(self, event):
+        moves = {Qt.Key.Key_Left: ("media_x", -1), Qt.Key.Key_Right: ("media_x", 1),
+                 Qt.Key.Key_Up: ("media_y", -1), Qt.Key.Key_Down: ("media_y", 1)}
+        if event.key() in moves:
+            axis, step = moves[event.key()]
+            self.values[axis] = _clamp(self.values[axis] + .02*step)
+            self.update()
+        else:
+            super().keyPressEvent(event)
+
 
 class CropDialog(QDialog):
-    def __init__(self, parent, path, kind, ratio=16/9, current=None, position=0.):
+    def __init__(self, parent, path, kind, ratio=16/9, current=None, position=0.,
+                 *, image=None, image_layer=False):
         super().__init__(parent)
         self.path, self.kind = path, kind
         self.values = framing(current) if current else dict(media_fit="fill",media_x=.5,media_y=.5,media_zoom=1.)
-        self.setWindowTitle("背景取景")
+        title = "裁切封面" if kind == "cover" else "图片取景" if image_layer else "背景取景"
+        self.setWindowTitle(title)
         screen = self.screen().availableGeometry()
-        self.resize(min(800, screen.width()-32), min(672, screen.height()-62))
+        width, height = (580, 652) if kind == "cover" else (800, 672)
+        self.resize(min(width, screen.width()-32), min(height, screen.height()-62))
         content = layout(self, pad=(20,16,20,18), gap=9)
         head = row(gap=10)
-        head.addWidget(label("背景取景", INK, 19, 650))
+        head.addWidget(label(title, INK, 19, 650))
         head.addStretch()
         self.fit = Segments(FITS, self.set_fit)
         self.fit.setFixedWidth(232)
@@ -110,9 +139,9 @@ class CropDialog(QDialog):
             self.duration = video_duration(path) / 1e6
             at = position % self.duration
             image = self.frames.frame(path, at)
-        else:
+        elif image is None:
             image = read_picture(path)
-        self.preview = CropCanvas(image, ratio, self.values)
+        self.preview = CropCanvas(image, ratio, self.values, image_layer)
         content.addWidget(self.preview, 1)
         info = row(gap=10)
         caption = label("", TEXT, 12)
@@ -121,6 +150,8 @@ class CropDialog(QDialog):
         info.addWidget(caption)
         info.addStretch()
         dims = "16 : 9" if math.isclose(ratio,16/9) else f"{ratio:.2f} : 1"
+        if kind == "cover":
+            dims = "1 : 1"
         info.addWidget(label(dims, ACCENT, 12, 600, MONO))
         grid = button("三分线", self.toggle_grid, kind="quiet", height=26)
         grid.setCheckable(True)
@@ -163,10 +194,12 @@ class CropDialog(QDialog):
         actions.addWidget(button("重置取景", self.reset, "reset", kind="quiet", size=15))
         actions.addStretch()
         actions.addWidget(button("取消", self.reject, kind="quiet"))
-        self.confirm = button("应用取景", self.accept, kind="primary")
+        self.confirm = button("应用封面" if kind == "cover" else "应用取景", self.accept, kind="primary")
         self.confirm.setDefault(True)
         actions.addWidget(self.confirm)
         content.addLayout(actions)
+        for action in self.findChildren(QPushButton):
+            action.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def queue_frame(self, value):
         self.stamp.setText(f"{self.duration*value/10000:.2f} s")
@@ -188,6 +221,10 @@ class CropDialog(QDialog):
 
     def show_hint(self):
         mode = "保留全图，空白处以柔焦画面延伸。" if self.values["media_fit"] == "fit" else "等比填满画面，超出边缘的部分会裁掉。"
+        if self.preview.image_layer:
+            mode = "棋盘格表示透明区域，不会出现在导出画面中。"
+        elif self.kind == "cover":
+            mode += "原图保持不变。"
         self.hint.setText(mode + "拖动平移，滚轮缩放，双击居中。")
 
     def set_zoom(self, value):
@@ -211,27 +248,29 @@ class CropDialog(QDialog):
         super().done(result)
 
 
-def pick_background(host, kind=None, *, current=None, path=None, ratio=16/9):
+def pick_background(host, kind=None, *, current=None, path=None, ratio=16/9, image_layer=False):
     """No project mutations until the user confirms the non-destructive crop."""
     host.pause()
+    image_layer = image_layer or getattr(current, "kind", None) == "image"
     if current:
         path = Path(current.image)
     if not path:
         patterns = {"image": f"图片 ({_IMAGES})", "video": f"视频 ({_VIDEO})",
                     None: f"图片与视频 ({_IMAGES} {_VIDEO});;图片 ({_IMAGES});;视频 ({_VIDEO})"}
-        name, _ = QFileDialog.getOpenFileName(host, "导入背景素材", "", patterns[kind])
+        title = "导入图片" if image_layer else "导入背景素材"
+        name, _ = QFileDialog.getOpenFileName(host, title, "", patterns[kind])
         if not name:
             return None
         path = Path(name)
     path = path.resolve()
     mode = "video" if path.suffix.lower() in VIDEO_EXTENSIONS else "image"
     try:
-        dialog = CropDialog(host, path, mode, ratio, current, host.position)
+        dialog = CropDialog(host, path, mode, ratio, current, host.position, image_layer=image_layer)
         try:
             if dialog.exec():
                 return mode, path, dialog.values
         finally:
             dialog.deleteLater()
     except (OSError, ValueError, RuntimeError, Image.DecompressionBombError) as exc:
-        QMessageBox.warning(host, "背景素材无法读取", str(exc))
+        QMessageBox.warning(host, "图片无法读取" if image_layer else "背景素材无法读取", str(exc))
     return None

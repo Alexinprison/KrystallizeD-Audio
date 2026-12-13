@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QStandardPaths
-from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from .catalog import first_mix, separate
 from .landscapes import LANDSCAPES, landscape
@@ -65,25 +65,92 @@ class TemplateCommands:
         root = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
         return Path(root) / "templates"
 
-    def template_menu(self):
+    def show_editor(self):
+        if self.pages.currentIndex():
+            self.library.generation += 1
+            self.pages.setCurrentIndex(0)
+            for shortcut in self.editor_shortcuts:
+                shortcut.setEnabled(True)
+            self.canvas.setFocus()
+
+    def template_menu(self, mine=False):
         if self.busy:
             return
-        menu = QMenu(self)
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.addAction("从文件加载模板…", self.load_template)
-        menu.addAction("新建空白模板", lambda: self.begin_template(blank=True))
-        menu.addSeparator()
-        menu.addAction("内置模板").setEnabled(False)
-        for key, name in [("mix", MIX), *LANDSCAPES.items(), *THEMES.items()]:
-            menu.addAction(name, lambda checked=False, k=key: self.set_theme(k))
-        personal = sorted(self.templates_folder.glob("*.json"), key=lambda f: f.name.casefold())
-        if personal:
-            menu.addSeparator()
-            mine = menu.addMenu("我的模板")
-            for path in personal:
-                mine.addAction(path.stem.replace("&","&&"),
-                               lambda checked=False, p=path: self.import_template(p))
-        menu.popup(self.library_button.mapToGlobal(self.library_button.rect().bottomLeft()))
+        self.pause()
+        if not hasattr(self, "library"):
+            from .template_library import TemplateLibrary
+            self.library = TemplateLibrary(self)
+            self.pages.addWidget(self.library)
+        self.pages.setCurrentWidget(self.library)
+        for shortcut in self.editor_shortcuts:
+            shortcut.setEnabled(False)
+        self.library.show_group(mine)
+        self.library.cards.setFocus()
+
+    def import_pack(self, source=None):
+        from .pack_dialog import PackDialog, run_io
+        from .template_pack import inspect_pack, install_pack
+        if self.busy:
+            return
+        self.pause()
+        if source is None:
+            name, _ = QFileDialog.getOpenFileName(self, "导入 ZIP 模板包", "", "模板包 (*.zip)")
+            if not name:
+                return
+            source = Path(name)
+        try:
+            info = run_io(self, "正在检查模板和素材…", lambda: inspect_pack(source))
+            dialog = PackDialog(self, info=info)
+            try:
+                if not dialog.exec():
+                    return
+            finally:
+                dialog.deleteLater()
+            folder = self.templates_folder
+            installed = run_io(self, "正在安装模板…", lambda: install_pack(source, folder))
+            self.template_menu(mine=True)
+            self.library.highlight(installed)
+        except (ValueError, OSError, RuntimeError) as exc:
+            QMessageBox.warning(self, "导入失败", str(exc))
+
+    def share_template(self):
+        from .pack_dialog import PackDialog, run_io
+        from .studio import save_as
+        from .template_library import frame_at
+        from .template_pack import export_pack
+        if self.busy:
+            return
+        self.pause()
+        dialog = PackDialog(self)
+        try:
+            if not dialog.exec():
+                return
+            name = dialog.name.text().strip()
+            author = dialog.author.text().strip()
+            snapshot = dialog.snapshot.isChecked()
+        finally:
+            dialog.deleteLater()
+        stem = "".join("_" if c in '<>:"/\\|?*' else c for c in name)
+        path = save_as(self, "导出模板包", stem+".krystpack", ".zip", "模板包 (*.zip)")
+        if not path:
+            return
+        scene, track = self.snapshot()
+        scene.fx.safe_area_debug = False
+        analysis, at = self.song.analysis, self.position
+
+        def write():
+            preview = frame_at(analysis, track, scene, at, (640, 360)) if snapshot else None
+            export_pack(scene, path, name=name, author=author, preview=preview)
+
+        try:
+            run_io(self, "正在打包模板和素材…", write)
+            if self.pages.currentIndex():
+                self.library.hint.setText("已导出  " + path.name)
+                self.library.hint.setToolTip(str(path))
+            else:
+                self.notify(f"已导出模板包  {path.name}")
+        except (ValueError, OSError, RuntimeError) as exc:
+            QMessageBox.warning(self, "导出失败", str(exc))
 
     def use_template(self, template):
         self.pause()
@@ -177,6 +244,7 @@ class TemplateCommands:
         try:
             scene = editable(load_layout(source))
             scene.fx.safe_area_debug = False
+            self.show_editor()
             self.use_template(Template(source.stem, scene))
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "模板加载失败", str(exc))

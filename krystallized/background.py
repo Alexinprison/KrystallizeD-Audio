@@ -44,7 +44,8 @@ def placement(source, size, fit, zoom):
     return dw, dh, w - dw, h - dh
 
 
-def frame_media(image, size, media_fit="fill", media_x=.5, media_y=.5, media_zoom=1.):
+def frame_media(image, size, media_fit="fill", media_x=.5, media_y=.5, media_zoom=1.,
+                *, preserve_alpha=False):
     """Scale once from a fractional source window. Even panorama crops stay bounded."""
     w, h = size
     dw, dh, dx, dy = placement(image.size, size, media_fit, media_zoom)
@@ -55,6 +56,13 @@ def frame_media(image, size, media_fit="fill", media_x=.5, media_y=.5, media_zoo
     box = (max(0., -x * iw / dw), max(0., -y * ih / dh),
            min(iw, (w-x) * iw / dw), min(ih, (h-y) * ih / dh))
     tile = image.resize((tw, th), Image.Resampling.LANCZOS, box)
+    if preserve_alpha:
+        # Logos and standalone photos expose the lower layers in the margins.
+        if (tw, th) == size:
+            return tile if tile.mode == "RGBA" else tile.convert("RGBA")
+        base = Image.new("RGBA", size)
+        base.paste(tile, (left, top))
+        return base
     if tile.mode == "RGBA":
         rgb = Image.new("RGB", tile.size)
         rgb.paste(tile, mask=tile.getchannel("A"))

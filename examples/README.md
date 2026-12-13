@@ -1,8 +1,8 @@
-# 用示例上手 KrystallizeD Audio 5.0
+# 用示例上手 KrystallizeD Audio 5.1
 
 [完整 Windows 使用说明](../docs/windows.md)<!-- sample -->
 
-使用 Windows 便携版时，请先完整解压，再从程序目录的 `examples` 文件夹打开示例。启动后保留 Mameyudoufu 的《ToiletCard》，按空格试听。[Untitled.mp3](../krystallized/assets/Untitled.mp3) 是原曲，[drum.mp3](../krystallized/assets/drum.mp3) 是已对齐的独立鼓轨。
+使用 Windows 便携版时，从程序目录的 `examples` 文件夹打开示例。启动后保留 Mameyudoufu 的《ToiletCard》，按空格试听。[Untitled.mp3](../krystallized/assets/Untitled.mp3) 是原曲，[drum.mp3](../krystallized/assets/drum.mp3) 是已对齐的独立鼓轨。
 
 | 想试什么 | 选哪个文件 | 在哪里打开 |
 | --- | --- | --- |
@@ -12,6 +12,13 @@
 | 用赤夜的绯红黑、刻度和扫描线 | [noir.json](noir.json) | 「模板库 → 从文件加载模板…」或「模板库 → 赤夜」 |
 | 让画面在 40 个指定时刻响应 | [Camera.mid](Camera.mid) | 「鼓轨 → MIDI 触发编辑器… → 导入 MIDI…」 |
 | 将旧节拍图里的 45 个鼓点转成可编辑的音符 | [DrumSketch.json](DrumSketch.json) | 「鼓轨 → 加载节拍图…」 |
+
+## 怎样试用 5.1 的模板包？
+
+1. 在 Windows 便携版中，把 `examples/Mist.krystpack.zip` 拖入主窗口。确认名称是「暮雾」，点「安装到我的模板」。这个示例包由构建脚本生成，无需解压。使用源码时，也可以从「模板库 → 雾谷来信」开始。
+2. 选择「我的模板 → 暮雾」。保留当前歌曲和封面，按 `Ctrl+Shift+K`，在「背景」页调整色相，在「封面」页调整饱和度。点「应用」后按一次 `Ctrl+Z` 可同时撤销。
+3. 按 `Ctrl+Shift+P` 存一张 1080p PNG。按 `Ctrl+Shift+E` 将模板另存为 ZIP。选择附上预览时，注意曲名、封面与自定义文字也会出现在预览里。
+4. 再次导入时，同名文件会自动编号。换一首歌试听，检查保存的各层是否按预期跟拍。
 
 ## 怎样听出四种节拍判定的区别？
 

@@ -1,4 +1,4 @@
-# KrystallizeD Audio 5.0 开发与构建
+# KrystallizeD Audio 5.1 开发与构建
 
 [项目首页](../README.md) · [Windows 使用说明](windows.md) · [示例快速上手](../examples/README.md)
 
@@ -60,6 +60,17 @@
 拖入布局 JSON 会保留当前音频、封面和曲目信息。分享时请同时提供外部图片和视频，跨盘符的素材会记录绝对路径。速度、起音标记增删和鼓轨偏移另存于节拍图。更换设备时，有独立鼓轨的工程还需导入对应音频。
 
 渲染器直接加载[随附字体](../krystallized/fonts/README.md)。标题过长会自动缩小，仍放不下时显示省略号。中文与中英混排标题使用 Noto Sans SC 或 Noto Serif SC。
+
+### 5.1 模板库与交换格式
+
+[模板库](../krystallized/template_library.py)使用主编辑器的 PySide6 页面。缩略图按当前歌曲和时间生成，共用单线程预览队列。编辑模板继续调用原有草稿、应用、取消和撤销流程。没有第二个编辑器进程，Windows 发行版无需 Tk。完整的源码自检仍包含旧界面的 Tk 测试。
+
+- [模板包](../krystallized/template_pack.py)使用 KrysForge 格式 1，包含 `manifest.json`、`template.json`、可选的 `preview.png` 与 `assets/`。支持只含一份布局 JSON 和素材的普通 ZIP。清单声明最低应用版本 5.1.0。模板引用仅解析包内相对路径。
+- 读取时依次检查文件清单、大小、模板、素材。压缩包上限 128 MiB，展开上限 256 MiB，单文件 64 MiB，最多 400 项。布局 JSON 上限 8 MB，预览文件上限 8 MiB、1600 万像素，图片素材上限 4000 万像素。导出前移除本地字体和 MIDI 来源名，写出后复读校验。安装时同名另存，最后写入 JSON，失败时只清理本次创建的文件。
+- 分区调色使用 `fx.cover_grade`、`fx.background_grade`、`fx.motion_grade`。RGB、亮度、对比度、饱和度取 0–2，色相取 −180 至 180 度。全画面调色与场景关键帧合成，混剪在转场后调色一次。字体路径存为 `title_font`、`artist_font`，文件缺失时使用主题字体。未启用的字段不写入 JSON。
+- 发布脚本以「雾谷来信」生成 `examples/Mist.krystpack.zip`，用程序合成的音频制作预览。回归覆盖见[交换格式](../tests/test_template_pack.py)、[模板库](../tests/test_library51.py)、[调色渲染](../tests/test_color_grade.py)和[界面](../tests/test_appearance.py)。
+
+感谢 RtTriangleQwQ 的 [KrysForge 与整合代码](https://github.com/Alexinprison/KrystallizeD-Audio/pull/1)。5.1 使用其 MIT 授权的调色思路与部分实现，保留模板包互通能力，使用项目原生 Qt 控件。
 
 ## 开发与批量导出
 
@@ -154,11 +165,11 @@ python tools/fetch_models.py
 python tools/build_windows.py
 ```
 
-默认产物在 `dist/KrystallizeD Audio 5.0/`，其中的启动器只负责调用当前目录的 `runtime/pythonw.exe`，参数直接传给 `app/launch.py`。在 Windows 或 Linux 上均可构建。若要指定输出位置，请给出新的文件夹路径。已存在的非空目录会保留。程序、模型与运行库都直接从发布文件夹加载。
+默认产物在 `dist/KrystallizeD Audio 5.1/`，其中的启动器只负责调用当前目录的 `runtime/pythonw.exe`，参数直接传给 `app/launch.py`。在 Windows 或 Linux 上均可构建。若要指定输出位置，请给出新的文件夹路径。已存在的非空目录会保留。程序、模型与运行库都直接从发布文件夹加载。
 
 构建时，脚本为 `krystallized/assets/` 中的原曲和鼓轨生成可校验的分析缓存，并用这两轨和 `examples/Remix.json` 自动渲染 `Freestyle.mp4`。样片采用默认的自动模式，标有「独立鼓组」的图层读取配套鼓轨。已有对应的样片时，可以加 `--sample-video 文件路径` 直接复用。成片仅进入发布目录。
 
-构建脚本从 [Windows 使用说明](windows.md) 和[示例快速上手](../examples/README.md)生成两份便携版 Markdown，自动改写图片和样片链接。只更新文档可运行 `python tools/build_windows.py --readme-only "dist/KrystallizeD Audio 5.0"`。源码中的 `scripts/run.bat` 和 `scripts/verify.bat` 留给开发与自检使用。
+构建脚本从 [Windows 使用说明](windows.md) 和[示例快速上手](../examples/README.md)生成两份便携版 Markdown，自动改写图片和样片链接。只更新文档可运行 `python tools/build_windows.py --readme-only "dist/KrystallizeD Audio 5.1"`。源码中的 `scripts/run.bat` 和 `scripts/verify.bat` 留给开发与自检使用。
 
 程序使用 PySide6 / Qt、OpenCV、Pillow、NumPy、sounddevice、ONNX Runtime 与 imageio-ffmpeg。模型来源、校验值和授权见[离线模型说明](../krystallized/models/README.md)。相关许可随包附带，另见 [Qt LGPL](../tools/Qt-LGPL-3.txt)、[FFmpeg GPL](../tools/FFmpeg-GPL-3.txt) 及[字体授权](../krystallized/fonts/README.md)。可通过源代码重建并替换依赖。糖心和赤夜的默认封面由 [artwork.py](../krystallized/artwork.py) 在本地绘制。原有两幅幻想插画由图像生成工具创作，示例曲目《ToiletCard》、配套鼓轨和内嵌封面由项目维护者提供，代码的 MIT 许可不涵盖这些媒体。
 
@@ -174,11 +185,11 @@ sudo apt-get install -y xvfb xauth fonts-noto-cjk libegl1 libgl1 libxkbcommon0 l
 xvfb-run -a python scripts/verify.py
 ```
 
-[GitHub Actions](../.github/workflows/test.yml) 在 Windows 和 Linux 上分别自检。发布前同步 `pyproject.toml`、`krystallized/__init__.py` 和各处 Markdown 的版本与下载链接。若存在 `docs/releases/版本号.md`，工作流会把它追加到发布说明。推送与程序版本一致的标签（如 `v5.0.0`）后，两端测试都通过才会构建便携文件夹，并将 ZIP 和对应的 SHA-256 文件上传到 GitHub Releases。普通分支和拉取请求仅执行自检。
+[GitHub Actions](../.github/workflows/test.yml) 在 Windows 和 Linux 上分别自检。发布前同步 `pyproject.toml`、`krystallized/__init__.py` 和各处 Markdown 的版本与下载链接。若存在 `docs/releases/版本号.md`，工作流会把它追加到发布说明。推送与程序版本一致的标签（如 `v5.1.0`）后，两端测试都通过才会构建便携文件夹，并将 ZIP 和对应的 SHA-256 文件上传到 GitHub Releases。普通分支和拉取请求仅执行自检。
 
 节拍检测文件使用独立的 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 发布。更新模型前需单独核对权重的再分发许可。当前仅提供 `beat_this_small0.onnx` 和 `logmel.onnx`，附带校验清单和许可。不要将自备模型提交到 Git、Git LFS 或 Release。
 
-构建时按清单复制资源。压缩后，工作流用 `python tools/build_windows.py --check-zip "dist/KrystallizeD-Audio-5.0.0-Windows-x64.zip"` 核对模型目录、文件路径、大小、SHA-256 和节拍模型许可，防止旧权重或其他自备模型混入便携版。
+构建时按清单复制资源。压缩后，工作流用 `python tools/build_windows.py --check-zip "dist/KrystallizeD-Audio-5.1.0-Windows-x64.zip"` 核对模型目录、文件路径、大小、SHA-256 和节拍模型许可，防止旧权重或其他自备模型混入便携版。
 
 ## 音轨与分析
 

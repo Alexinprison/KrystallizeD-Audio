@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import copy
+import os
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,13 +18,15 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QProgressBar, QSizePolicy, QWidget,
+    QMessageBox, QProgressBar, QSizePolicy, QStackedWidget, QWidget,
 )
 
 from .free_editor import LayerCanvas,LayerCommands
 from .free_widgets import LayerStack,LayerInspector
 from .sound_editor import SoundCommands
-from .background import MEDIA, VIDEO_EXTENSIONS, set_media
+from .background import MEDIA, VIDEO_EXTENSIONS, protect_media, set_media
+from .color_grade import grade_image, key as grade_key
+from .cover_crop import crop_cover
 from .crop_dialog import pick_background
 from .catalog import make
 from .compositor import read_picture
@@ -104,7 +108,9 @@ class Canvas(LayerCanvas,QWidget):
             p.setPen(QColor(INK))
             p.setFont(font(17, 600))
             text = "松开以加载模板" if self.dropping.suffix.lower() == ".json" else "松开以导入音频"
-            if self.dropping.suffix.lower() in VIDEO_EXTENSIONS:
+            if self.dropping.suffix.lower() == ".zip":
+                text = "松开以检查模板包"
+            elif self.dropping.suffix.lower() in VIDEO_EXTENSIONS:
                 text = "松开以添加视频背景"
             elif self.dropping.suffix.lower() not in (*AUDIO_EXTENSIONS,".json"):
                 text="松开以添加图片图层"
@@ -202,6 +208,8 @@ class ExportDialog(QDialog):
         box.addSpacing(10)
         strip = row(gap=10)
         box.addLayout(strip)
+        strip.addWidget(button("保存当前帧 PNG", lambda: self.done(2), "background",
+                               "当前画布 1920×1080  Ctrl+Shift+P", size=15))
         strip.addStretch()
         strip.addWidget(button("取消", self.reject, kind="quiet"))
         strip.addWidget(button("选择保存位置", self.accept, "export", kind="primary", color=BG))
@@ -271,7 +279,9 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
 
     def build(self):
         shell = panel(BG)
-        self.setCentralWidget(shell)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(shell)
+        self.setCentralWidget(self.pages)
         outer = layout(shell)
         self.header = panel()
         top = row(self.header, (19, 0, 20, 0), 8)
@@ -294,7 +304,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         top.addSpacing(9)
         self.open_button = button("导入音频", self.open_dialog, "import", "导入音频  Ctrl+O", "quiet")
         top.addWidget(self.open_button)
-        self.library_button = button("模板库  ▾", self.template_menu, "template", "内置模板、我的模板和加载文件")
+        self.library_button = button("模板库", self.template_menu, "template", "浏览模板、导入和分享 ZIP  Ctrl+Shift+T")
         top.addWidget(self.library_button)
         top.addWidget(button("保存模板", self.save_template, "save", "保存模板  Ctrl+S"))
         top.addStretch()
@@ -330,6 +340,8 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.template_title = label("", TEXT, 12)
         self.template_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         bar.addWidget(self.template_title, 6)
+        self.color_button = button("", self.open_color_editor, "sliders", "调色与字体  Ctrl+Shift+K", height=29)
+        bar.addWidget(self.color_button)
         self.edit_template = button("编辑模板", self.begin_template, "pencil", "编辑当前模板的图层和初始参数", "quiet", height=30, size=15)
         self.apply_template = button("应用", lambda: self.finish_template(True), tip="将当前图层和参数用作工作区初始值", kind="primary", height=30)
         self.cancel_template = button("取消", lambda: self.finish_template(False), tip="放弃草稿，恢复原工作区", height=30)
@@ -390,7 +402,9 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.track_panel = QWidget()
         bottom.addWidget(self.track_panel)
         info = row(self.track_panel, gap=11)
-        self.thumb = button("", self.change_cover, tip="更换封面", height=48)
+        self.thumb = button("", self.change_cover, tip="更换并裁切封面  Ctrl+Shift+C\n右键重新裁切当前封面", height=48)
+        self.thumb.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.thumb.customContextMenuRequested.connect(lambda: self.change_cover(reframe=True))
         self.thumb.setIconSize(QSize(46, 46))
         info.addWidget(self.thumb)
         titles = layout(gap=1)
@@ -430,24 +444,35 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.arrange()
 
     def bind(self):
+        self.editor_shortcuts = []
         for key,cmd in (("Ctrl+D","duplicate"),("Delete","delete"),("Ctrl+K","save"),
                         ("Alt+Up","up"),("Alt+Down","down"),("F2","rename"),("Ctrl+L","add")):
             action=QShortcut(QKeySequence(key),self)
             action.activated.connect(lambda k=cmd:self.free_shortcut(k))
+            self.editor_shortcuts.append(action)
         for key, fn in [
             ("Ctrl+O", self.open_dialog), ("Ctrl+E", self.export_dialog),
             ("Ctrl+S", self.save_template), ("Ctrl+Z", self.undo), ("Ctrl+Y", self.redo),
             ("Space", self.toggle), ("Home", lambda: self.jump(0.)),
             ("End", lambda: self.jump(self.duration)), ("F", self.expand), ("G", self.toggle_guides),
             ("Left", lambda: self.jump(self.position-1)), ("Right", lambda: self.jump(self.position+1)),
-            ("Ctrl+B",self.edit_tempo), ("Ctrl+M",self.drum_menu), ("Esc", self.escape),
+            ("Ctrl+B",self.edit_tempo), ("Ctrl+M",self.drum_menu),
+            ("Ctrl+Shift+K", self.open_color_editor), ("Ctrl+Shift+C", self.change_cover),
+            ("Ctrl+Shift+B", self.crop_selected), ("Ctrl+Shift+P", self.save_frame),
         ]:
             action = QShortcut(QKeySequence(key), self)
             action.activated.connect(fn)
+            self.editor_shortcuts.append(action)
+        for key, fn in [("Esc", self.escape), ("Ctrl+Shift+I", self.import_pack),
+                        ("Ctrl+Shift+E", self.share_template), ("Ctrl+Shift+T", self.template_menu)]:
+            QShortcut(QKeySequence(key), self).activated.connect(fn)
 
     def shortcuts(self):
         QMessageBox.information(self, "快捷键",
             "Ctrl + O      导入音频\nCtrl + S      保存模板\nCtrl + E      导出视频\n"
+            "Ctrl+Shift+T  模板库    Ctrl+Shift+I / E  导入 / 导出 ZIP\n"
+            "Ctrl+Shift+K  调色与字体    Ctrl+Shift+C  更换封面\n"
+            "Ctrl+Shift+B  图片或背景取景    Ctrl+Shift+P  保存当前帧\n"
             "Ctrl + Z / Y      撤销 / 重做\n\nSpace      播放或暂停\nHome / End      跳到开头 / 结尾\n"
             "← / →      后退 / 前进一秒\nShift + 拖动时间轴      吸附节拍\n\nF      专注模式\n"
             "G      安全区预览\nShift + 拖动画面      移动已选图层\n滚轮      缩放已选图层\n"
@@ -457,7 +482,9 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             "双击滑杆      恢复默认值\n点击效果名称      开关该效果\n点击数值      输入精确值")
 
     def escape(self):
-        if self.busy:
+        if self.pages.currentIndex():
+            self.show_editor()
+        elif self.busy:
             self.cancel()
         elif self.expanded:
             self.expand()
@@ -623,10 +650,12 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         for item, text in ((self.track_name, track.title), (self.track_artist, track.artist)):
             item.setText(item.fontMetrics().elidedText(text or "—", Qt.TextElideMode.ElideRight, width))
             item.setToolTip(text)
-        key = (id(track.cover), self.scene.fx.theme)
+        grade = self.scene.fx.cover_grade
+        key = (id(track.cover), self.scene.fx.theme, grade_key(grade))
         if key != self._cover:
             source = track.cover or theme_art(self.scene.fx.theme)
-            self.thumb.setIcon(QIcon(QPixmap.fromImage(pil_image(ImageOps.fit(source, (100, 100))))))
+            thumb = grade_image(ImageOps.fit(source, (100, 100)), grade)
+            self.thumb.setIcon(QIcon(QPixmap.fromImage(pil_image(thumb))))
             self._cover = key
         self.tempo_label()
 
@@ -681,6 +710,8 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             return pil_image(self._view.frame(t))
 
         def done(future):
+            if future.cancelled():
+                return
             try:
                 self.preview_ready.emit(future.exception(), None if future.exception() else future.result())
             except RuntimeError:
@@ -790,16 +821,44 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             self._render_key = None
         self.sync()
 
-    def change_cover(self):
-        name, _ = QFileDialog.getOpenFileName(self, "更换封面", "", PICTURES)
-        if name:
-            try:
+    def open_color_editor(self, target="cover"):
+        if not self.busy:
+            from .color_font import edit_color_font
+            edit_color_font(self, target)
+
+    def crop_selected(self):
+        if self.busy:
+            return
+        item = self.element()
+        if item and item.kind in ("background", "image"):
+            if item.locked:
+                self.notify("请先解锁选中的图层。")
+            else:
+                self.choose_image(reframe=bool(item.image))
+        elif any(layer.native == "background" for layer in self.scene.composition):
+            self.change_background(reframe=self.scene.fx.background in MEDIA)
+        else:
+            self.notify("请先选中要取景的图片或背景图层。")
+
+    def change_cover(self, reframe=False):
+        if self.busy:
+            return
+        self.pause()
+        try:
+            if reframe and self.song.track.cover is not None:
+                name, cover = "当前封面", self.song.track.cover
+            else:
+                name, _ = QFileDialog.getOpenFileName(self, "更换封面", "", PICTURES)
+                if not name:
+                    return
                 cover = load_cover(Path(name))
+            cropped = crop_cover(self, cover, name)
+            if cropped is not None:
                 self.remember()
-                self.song.track.cover = cover
+                self.song.track.cover = cropped
                 self.sync()
-            except ValueError as exc:
-                QMessageBox.warning(self, "封面错误", str(exc))
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "封面错误", str(exc))
 
     def output_scene(self):
         scene = copy.deepcopy(self.scene)
@@ -820,7 +879,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         if self.busy or not urls or not urls[0].isLocalFile():
             return
         path = Path(urls[0].toLocalFile())
-        if path.suffix.lower() in (*AUDIO_EXTENSIONS, ".json") or (
+        if path.suffix.lower() in (*AUDIO_EXTENSIONS, ".json", ".zip") or (
                 self.editing and path.suffix.lower() in (".png",".jpg",".jpeg",".bmp",".webp",*VIDEO_EXTENSIONS)):
             self.canvas.dropping = path
             self.canvas.update()
@@ -837,7 +896,9 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         if self.busy or path is None:
             return
         event.acceptProposedAction()
-        if path.suffix.lower() == ".json":
+        if path.suffix.lower() == ".zip":
+            self.import_pack(path)
+        elif path.suffix.lower() == ".json":
             self.import_template(path)
         elif path.suffix.lower() in AUDIO_EXTENSIONS:
             self.open(path)
@@ -857,12 +918,45 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
     def open(self,path):
         self.load_audio(path)
 
+    def save_frame(self):
+        from .pack_dialog import run_io
+        from .template_library import frame_at
+        if self.busy:
+            return
+        self.pause()
+        stem = f"{self.song.path.stem}-{self.position:.2f}s"
+        path = save_as(self, "保存当前帧", stem, ".png", "PNG 图片 (*.png)")
+        if not path:
+            return
+        scene, track = self.snapshot()
+        scene.fx.safe_area_debug = False
+        analysis, at = self.song.analysis, self.position
+
+        def write():
+            protect_media(scene, path)
+            image = frame_at(analysis, track, scene, at, (1920, 1080))
+            with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+                temp = Path(directory)/"frame.png"
+                image.save(temp)
+                os.replace(temp, path)
+
+        try:
+            run_io(self, "正在渲染当前帧…", write)
+            self.notify(f"已保存 1920 × 1080 画面  {path.name}")
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "画面保存失败", str(exc))
+
     def export_dialog(self):
         if self.busy:
             return
         self.pause()
         dialog = ExportDialog(self)
-        if not dialog.exec():
+        result = dialog.exec()
+        dialog.deleteLater()
+        if result == 2:
+            self.save_frame()
+            return
+        if not result:
             return
         self.profile, self.audio_mode = dialog.profile.currentData(), dialog.audio.currentData()
         self.seconds = dialog.seconds.text().strip()
@@ -955,6 +1049,13 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             done(result)
 
     def closeEvent(self, event):
+        if not self.closing and self.editing and self.past:
+            answer = QMessageBox.question(self, "退出模板编辑", "当前模板草稿尚未保存，放弃草稿并退出？",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                          QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         if self.busy:
             event.ignore()
             if QMessageBox.question(self, "退出", "任务尚未结束，取消任务并退出？") == QMessageBox.StandardButton.Yes:
@@ -978,5 +1079,7 @@ def launch(path=None):
     window = Studio()
     window.show()
     if path:
-        QTimer.singleShot(0, lambda: window.open(Path(path)))
+        source = Path(path)
+        opener = {".zip": window.import_pack, ".json": window.import_template}.get(source.suffix.lower(), window.open)
+        QTimer.singleShot(0, lambda: opener(source))
     app.exec()

@@ -13,7 +13,8 @@ import numpy as np
 from PIL import Image,ImageDraw,ImageOps
 
 from .artwork import theme_art
-from .background import VideoFrames
+from .background import VideoFrames, frame_media, framing
+from .color_grade import grade_array, grade_image, key as grade_key
 from .composition import RANGES
 from .camera_curve import drum_amplitude
 from .effects import Effects
@@ -97,7 +98,7 @@ def _haze(rgb,amount):
     return cv2.addWeighted(rgb,1,cv2.resize(soft,(w,h)),amount*1.22,0)
 
 
-def _stamp(size,art,item):
+def _stamp(size,art,item,grade=None):
     """Crop without painting over transparent pixels of imported marks."""
     w,h=size
     s=min(w,h)
@@ -113,8 +114,11 @@ def _stamp(size,art,item):
         width,height=cut.size
     elif style=="stretch":
         cut=art.resize((width,height),mode)
+    elif item.kind == "image" and style == "fill":
+        cut = frame_media(art, (width, height), **framing(item), preserve_alpha=True)
     else:
         cut=ImageOps.fit(art,(width,height),mode)
+    cut = grade_image(cut, grade)
     x,y=(w-width)//2,(h-height)//2
     gx,gy=x+width-1,y+height-1
     alpha=Image.new("L",size)
@@ -173,7 +177,7 @@ def _text_value(item,track,aa,t):
 
 
 @lru_cache(maxsize=32)
-def _type(size,value,face,align,one,two,tracking,stroke,glow):
+def _type(size,value,face,align,one,two,tracking,stroke,glow,custom=""):
     w,h=size
     value=unicodedata.normalize("NFC"," ".join(value.split())[:360])
     if not value:
@@ -181,7 +185,7 @@ def _type(size,value,face,align,one,two,tracking,stroke,glow):
     family,weight=_face(value,True,face)
     if face=="mono" and value.isascii():
         family,weight="IBMPlexMono",None
-    custom=os.environ.get("KRYSTALLIZED_FONT")
+    custom=custom or os.environ.get("KRYSTALLIZED_FONT")
     letters=_clusters(value)
     px=min(750,max(5,round(h*.92)))
     for _ in range(4):
@@ -317,6 +321,7 @@ class Compositor:
         self.lens=Lens()
         self.travel=np.cumsum(.4*analysis.rms+.9*analysis.pulse,dtype=np.float64)/analysis.fps
         self.cache={}
+        self.fx=None
 
     def tile(self,e,size,i,t,bass,pulse,cover,under):
         w,h=size
@@ -327,16 +332,20 @@ class Compositor:
             if e.kind == "background" and e.style == "video" and e.image:
                 art = self.video.frame(e.image, t)
             pixels=self.field.draw(e,size,t,t*.34+float(self.travel[i]),bass,pulse,art)
+            if e.kind == "background" and self.fx:
+                pixels = grade_array(pixels, self.fx.background_grade)
             mask=np.full((h,w),255,np.uint8) if e.kind=="background" else None
             return pixels,mask
         if e.kind in ("cover","image"):
             source=read_picture(e.image) if e.kind=="image" and e.image else cover
-            key=(e.uid,id(source),size,e.style,e.thickness,e.smooth,e.color,e.color2,round(e.glow,2))
+            grade = self.fx.cover_grade if self.fx and e.kind == "cover" else None
+            key=(e.uid,id(source),size,e.style,e.thickness,e.smooth,e.color,e.color2,
+                 round(e.glow,2),grade_key(grade),tuple(framing(e).values()))
             entry=self.cache.get(e.uid)
             if entry is None or entry[0]!=key:
                 if len(self.cache)>=12:
                     self.cache.pop(next(iter(self.cache)))
-                self.cache[e.uid]=key,_stamp(size,source,e),source
+                self.cache[e.uid]=key,_stamp(size,source,e,grade),source
             return self.cache[e.uid][1]
         if e.kind=="text":
             style = e.font, e.align, e.color, e.color2, e.smooth, e.thickness, round(e.glow, 2)
@@ -348,7 +357,10 @@ class Compositor:
                     tile = flip(np.dstack(previous), np.dstack(current), tempo.progress)
                     return tile[:, :, :3], tile[:, :, 3]
                 return current
-            return _type(size, _text_value(e, self.track, self.aa, t), *style)
+            custom = ""
+            if self.fx and e.style in ("title", "artist"):
+                custom = self.fx.title_font if e.style == "title" else self.fx.artist_font
+            return _type(size, _text_value(e, self.track, self.aa, t), *style, custom)
         if e.kind=="lens":
             lens=cv2.resize(under,(w,h))
             fx=Effects(theme="eclipse",
@@ -378,6 +390,7 @@ class Compositor:
 
     def render(self,items,t,i,bass,pulse,cover,fx=None):
         W,H=self.size
+        self.fx = fx
         canvas=np.zeros((H,W,3),np.uint8)
         layers=(modulate(item.pose(t/self.duration),self.aa,i,t,pulse,fx) for item in items if item.visible)
         self.paint(canvas,layers,t,i,bass,pulse,cover)

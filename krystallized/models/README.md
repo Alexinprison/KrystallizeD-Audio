@@ -13,6 +13,6 @@ Windows 便携版包含下表中的两个文件。音频分析在本机完成，
 
 在仓库根目录运行 `python tools/fetch_models.py`，从 [models-v1](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/models-v1) 下载缺失或损坏的节拍文件。也可手动将上表中的文件放到本目录，运行 `python tools/fetch_models.py --check` 离线核对文件大小和 SHA-256。
 
-## 5.0 需要鼓轨模型吗？
+## 5.1 需要鼓轨模型吗？
 
 不需要。鼓轨通过「鼓轨 → 导入已有鼓轨…」载入，节拍检测文件只用于原曲节奏分析。5.0 已移除分离功能。旧版鼓轨分离权重的再分发许可未得到确认，请勿将它复制到新版本或公开分享。

@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageOps
 from .analysis import Analysis
 from .response import BeatProgram
 from .artwork import landscape, theme_art
+from .color_grade import grade_image, key as grade_key
 from .concert import Stage
 from .layout import Layout
 from .media import Track
@@ -63,14 +64,14 @@ def _scale_box(box, scale):
 def grade(img, fx):
     """Single RGB matrix pass on the complete picture, including titles."""
     if fx.brightness == fx.contrast == fx.saturation == 1.:
-        return img
+        return grade_image(img, fx.motion_grade)
     # Saturation about Rec. 709 luma, contrast about middle grey, then gain.
     matrix = np.empty((3, 4), np.float32)
     luma = np.array([.2126, .7152, .0722])
     matrix[:, :3] = fx.contrast * (fx.saturation * np.eye(3) + (1-fx.saturation) * luma)
     matrix[:, 3] = 127.5 * (1-fx.contrast)
     matrix *= fx.brightness
-    return Image.fromarray(cv2.transform(np.asarray(img), matrix))
+    return grade_image(img, fx.motion_grade, base=matrix)
 
 
 def _guides(img):
@@ -118,9 +119,11 @@ class Renderer:
         width, height = max(2,round(dw*shrink)), max(2,round(dh*shrink))
         ring = self.layout.mode == "ring"
         source = source or self.track.cover or landscape()
-        key = (id(source), width, height, ring, stretch, self.layout.fx.theme)
+        grade = self.layout.fx.cover_grade
+        key = (id(source), width, height, ring, stretch, self.layout.fx.theme, grade_key(grade))
         if self._cover_key != key:
             art = ImageOps.fit(source, (width, height), method=Image.Resampling.LANCZOS)
+            art = grade_image(art, grade)
             mask = Image.new("L", (width*2, height*2))
             draw = ImageDraw.Draw(mask)
             rect = (0, 0, width*2-1, height*2-1)
@@ -130,7 +133,7 @@ class Renderer:
                 draw.rounded_rectangle(rect, width if ring else min(width,height)*(
                     .09 if self.layout.fx.theme=="legacy" else .009), fill=255)
             art.putalpha(mask.resize(art.size, Image.Resampling.LANCZOS))
-            self._cover_key = key
+            self._cover_key, self._cover_source = key, source
             # Interpolate premultiplied colours to keep rotated edges clean.
             self._pixels = np.asarray(art.convert("RGBa"))
         strength = self.layout.fx.amount("cover_motion") * pulse
@@ -195,6 +198,8 @@ class Renderer:
                 self._mix=Compositor(aa,self.track,self.size,self.audio.duration)
             if any(item.native for item in layout.composition):
                 from .native import NativeStack
+                # NativeStack interleaves free components via paint(), bypassing render().
+                self._mix.fx = fx
                 if fx.theme != "legacy" and self._stage is None:
                     self._stage = Stage(aa,self.size)
                 img=NativeStack(self,_COLORS[layout.palette],seconds,index,bass,pulse).render()

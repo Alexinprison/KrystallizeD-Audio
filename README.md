@@ -1,22 +1,27 @@
-# KrystallizeD Audio
+# KrystallizeD Audio 5.1
 
 一款在本地运行的音乐可视化编辑器。导入歌曲后，可以让频谱、封面、文字和光效随音乐变化，再把画面和原曲一起导出为 MP4。
 
-[**下载 Windows x64 便携版 5.0.0**](https://github.com/Alexinprison/KrystallizeD-Audio/releases/download/v5.0.0/KrystallizeD-Audio-5.0.0-Windows-x64.zip) · [Windows 使用说明](docs/windows.md) · [示例快速上手](examples/README.md) · [命令行与构建](docs/development.md)
+[**已发布的 Windows x64 版 5.0.0**](https://github.com/Alexinprison/KrystallizeD-Audio/releases/download/v5.0.0/KrystallizeD-Audio-5.0.0-Windows-x64.zip) · [Windows 使用说明](docs/windows.md) · [示例快速上手](examples/README.md) · [命令行与构建](docs/development.md)
 
-| 糖心 · 蜜桃粉 | 赤夜 · 绯红黑 |
-| --- | --- |
-| ![糖心](docs/images/sugar.png) | ![赤夜](docs/images/noir.png) |
+**5.1 预览版**加入可搜索的模板库。用同一首歌比较 10 套画面，调整封面与背景的颜色，选好字体，再把模板和素材一起分享。[查看 5.1 变化](docs/releases/5.1.0.md)
 
-**5.0** 可以在一首歌里切换四种节拍模式。导入时自动分析，直接在波形上改起音，也可以按分段 BPM 对拍、画响度曲线或编辑 MIDI 力度。[查看工作区和缩略导航条](docs/images/studio5.png) · [查看本版变化](docs/releases/5.0.0.md)
+![用当前歌曲预览内置模板](docs/images/library51.png)
 
 ## Windows 上怎么下载和启动？
 
-1. 在 [v5.0.0 发布页](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/v5.0.0) 下载 `KrystallizeD-Audio-5.0.0-Windows-x64.zip`。同名 `.sha256` 可以核对下载是否完整。
-2. 右键选择「全部解压」，打开 `KrystallizeD Audio 5.0` 文件夹，双击 `KrystallizeD Audio.exe`。
-3. 移动或分享时，请保留旁边的 `app`、`runtime` 和 `examples` 文件夹。包内已有 Beat This! 离线节拍检测文件，无需安装 Python 或运行 BAT。
+1. 已有 5.1 便携文件夹时，双击里面的 `KrystallizeD Audio.exe`。也可以把歌曲拖到图标上。无需安装 Python 或运行 BAT。
+2. [GitHub 正式版 5.0.0](https://github.com/Alexinprison/KrystallizeD-Audio/releases/tag/v5.0.0) 仍可下载。正式版的 ZIP 需先「全部解压」。本页的模板包、分区调色、字体与裁切操作适用于 5.1。
+3. 移动程序时保留同目录的 `app`、`runtime` 和 `examples`。升级时使用独立文件夹，保留原模板和外部素材，便于切回旧版。
 
-**升级时请解压到新目录。** 5.0 已移除鼓组分离。使用已有鼓轨时，按 `Ctrl+M` 选「导入已有鼓轨…」。画鼓点的操作已移到 MIDI 触发编辑器。请保留原有模板和外部素材，无需复制旧模型。
+## 如何分享一套画面？
+
+1. 按 `Ctrl+Shift+T` 打开模板库。点一张预览图回到工作区，点「编辑模板」调整图层，或选「新建空白模板」。原有的关键帧、四种节拍模式和鼓轨试听都能继续使用。
+2. 按 `Ctrl+Shift+K` 打开[调色与字体](docs/images/color51.png)。可分别调封面、背景、全画面，给曲名和艺术家各选一种本地字体。点左下角封面可[更换并裁切](docs/images/cover51.png)。
+3. 按 `Ctrl+S` 保存本机 JSON，按 `Ctrl+Shift+E` 导出分享用 ZIP。图片和视频连同原始元数据、视频原声一起打包，请先检查分发权限。预览图默认不附带。要单独保存当前帧，按 `Ctrl+Shift+P`。
+4. 收到 ZIP 后拖进窗口，核对名称、作者和素材数量，点「安装到我的模板」。同名模板自动编号。先安装再选用，不会自动切换当前画面。
+
+**模板兼容性**　5.1 读取 1–4 版布局 JSON。启用分区调色或本地字体的 JSON 需要 5.1。ZIP 会省略本地字体和字体路径、曲目封面原图、歌曲及独立鼓轨。原有节拍图请另行保存。感谢 [RtTriangleQwQ 的 KrysForge 提案和代码贡献](https://github.com/Alexinprison/KrystallizeD-Audio/pull/1)。
 
 ## 第一次打开可以试什么？
 
@@ -24,6 +29,10 @@
 2. 按 `Ctrl+O` 导入歌曲，预分析会直接开始。打开「场景参数 → 风格 → 节拍判定」，选一个模式。按 `Ctrl+B` 可手填 BPM、首拍、拍号和变速点。
 3. 点「编辑模板」，从 11 类组件中选图层，设置位置、样式、音乐响应和关键帧。按 `Ctrl+S` 保存模板。
 4. 按 `Ctrl+E`，选择「当前布局」，先用 720p30 试导一段，满意后选择 1080p60。视频里的声音来自原曲。
+
+| 糖心 · 蜜桃粉 | 赤夜 · 绯红黑 |
+| --- | --- |
+| ![糖心](docs/images/sugar.png) | ![赤夜](docs/images/noir.png) |
 
 ## 怎样让画面跟准节奏？
 
@@ -55,7 +64,7 @@
 
 ## 怎样从源码运行？
 
-准备 Git 和 Python 3.10 以上版本，推荐 Python 3.12。
+准备 Git 和 Python 3.10 以上版本，推荐 Python 3.12。已有 5.1 源码时直接打开项目目录。以下命令会取得远端默认分支，请核对版本。
 
 ```sh
 git clone https://github.com/Alexinprison/KrystallizeD-Audio.git

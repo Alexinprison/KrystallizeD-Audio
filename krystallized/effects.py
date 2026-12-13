@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image
 
 from .background import MEDIA, validate_framing, video_duration
-
+from .color_grade import validate_grade
 from .beat_grid import DIVISIONS
 from .camera_curve import DEFAULT_THRESHOLD, validate_curve
 from .rhythm import BEAT_SOURCES, AUDIO_SOURCES
@@ -27,6 +27,14 @@ _GAIN = {"low": .52, "medium": 1., "high": 1.48}
 
 def _control(name, default, lo=0., hi=1.):
     return field(default=default, metadata={"range": (name, lo, hi)})
+
+
+def local_font_path(value):
+    path = Path(value)
+    # A source checkout itself can be a mounted folder (e.g. Windows via WSL).
+    bundled = path.parent == Path(__file__).with_name("fonts")
+    return (path.suffix.lower() in (".ttf", ".otf", ".ttc")
+            and (bundled or not value.replace("\\", "/").startswith("//")))
 
 
 @dataclass
@@ -101,6 +109,11 @@ class Effects:
     contrast: float = _control("对比度", 1., 0., 2.)
     saturation: float = _control("饱和度", 1., 0., 2.)
     scene_keys: dict[str, list[list[float | str]]] = field(default_factory=dict)
+    cover_grade: dict[str, float] = field(default_factory=dict)
+    background_grade: dict[str, float] = field(default_factory=dict)
+    motion_grade: dict[str, float] = field(default_factory=dict)
+    title_font: str = ""
+    artist_font: str = ""
 
     def amount(self, name: str) -> float:
         # Letter spacing is a typographic metric, independent of the motion preset.
@@ -159,6 +172,21 @@ class Effects:
             raise ValueError("无效的特效、排版或背景选项。")
         self._validate_camera()
         validate_tracks(self.scene_keys, SCENE_RANGES)
+        validate_grade(self.cover_grade, "封面调色")
+        validate_grade(self.background_grade, "背景调色")
+        validate_grade(self.motion_grade, "画面调色")
+        for name in ("title_font", "artist_font"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or len(value) > 4096 or "\0" in value:
+                raise ValueError("无效的本地字体路径。")
+            if not value:
+                continue
+            path = Path(value)
+            if not local_font_path(value):
+                raise ValueError("请选择本地 TTF、OTF 或 TTC 字体文件。")
+            # A missing font must not prevent loading the rest of a template.
+            if directory and not path.is_absolute():
+                setattr(self, name, str(directory.absolute() / path))
         for key, (label, lo, hi) in RANGES.items():
             value = getattr(self, key)
             if type(value) not in (float, int) or not lo <= value <= hi:

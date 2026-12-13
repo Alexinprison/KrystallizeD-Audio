@@ -127,6 +127,7 @@ class Medley:
                     layout.response = response
                 for attr in ("beat_source", "sync_division", "audio_source", "midi_events", "push_smoothing",
                              "midi_notes", "midi_name", "midi_offset",
+                             "cover_grade", "background_grade", "title_font", "artist_font",
                              "push_attack", "push_sustain", "push_curve", "push_threshold"):
                     setattr(layout.fx, attr, getattr(camera, attr))
             layout.fx.opener = 3.6 if key == "prism" and self.duration >= 5 else 0.

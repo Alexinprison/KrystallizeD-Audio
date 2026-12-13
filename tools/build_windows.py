@@ -30,10 +30,12 @@ DEFAULT = ROOT / "dist" / f"{PRODUCT} {VERSION}"
 TOOLS = ROOT / "tools"
 EXAMPLES = ("Camera.mid", "Remix.json", "free.json", "DrumSketch.json", "sugar.json", "noir.json")
 SCREENSHOTS = (
+    "library51.png", "color51.png", "cover51.png",
     "gallery.png", "studio5.png", "tempo.png", "camera.png", "trigger.png",
     "crop.png", "keyframes.png", "envelope.png", "shake.png", "template-editor.png",
 )
 VIDEO = "Freestyle.mp4"
+PACK = "Mist.krystpack.zip"
 QUICKSTART = "快速上手.md"
 ASSETS = (
     "Untitled.mp3", "drum.mp3", "app.ico", "logo.png", "oracle.png", "seraph.png",
@@ -99,6 +101,7 @@ def windows_guide() -> str:
     if not body.startswith(f"# {PRODUCT} {VERSION} ") or EXE not in body:
         raise ValueError(f"请同步更新 docs/windows.md 的 Windows 使用说明，当前版本为 {VERSION}。")
     return (body.replace("](../examples/README.md)", f"](examples/{QUICKSTART})")
+            .replace("](../LICENSE)", "](LICENSE.md)")
             .replace("](../examples/", "](examples/")
             .replace("](../krystallized/assets/", "](app/krystallized/assets/")
             .replace("](images/", "](examples/")
@@ -116,6 +119,8 @@ def write_guides(folder: Path) -> None:
             .replace("<!-- sample -->", f" · [播放 Freestyle 样片]({VIDEO})")
         ),
     }
+    if (ROOT / "LICENSE").is_file():
+        pages[Path("LICENSE.md")] = (ROOT / "LICENSE").read_text(encoding="utf-8")
     for relative, body in pages.items():
         for url in re.findall(r"\]\(([^)]+)\)", body):
             if "://" in url or url.startswith("#"):
@@ -143,7 +148,7 @@ def check_release(folder: Path) -> None:
     verify_runtime(folder / "runtime")
     check_model_paths(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
     verify_models(folder / "app/krystallized/models")
-    for item in ("app/launch.py", "app/krystallized/studio.py", "README.md",
+    for item in ("app/launch.py", "app/krystallized/studio.py", "README.md", "LICENSE.md",
                  "app/krystallized/assets/preview.npz",
                  "runtime/Qt-LGPL-3.txt", "runtime/FFmpeg-GPL-3.txt", "runtime/NOTICE.md"):
         if not (folder / item).is_file():
@@ -152,7 +157,7 @@ def check_release(folder: Path) -> None:
         copy = folder / "app" / src.relative_to(ROOT)
         if copy.stat().st_size != src.stat().st_size:
             raise ValueError(f"文件不完整 {copy}")
-    for name in (*EXAMPLES, *SCREENSHOTS, VIDEO, QUICKSTART):
+    for name in (*EXAMPLES, *SCREENSHOTS, VIDEO, PACK, QUICKSTART):
         if not (folder / "examples" / name).is_file():
             raise FileNotFoundError(name)
 
@@ -162,8 +167,29 @@ def check_models() -> None:
     verify_models(ROOT / "krystallized/models")
 
 
+def sample_pack(target: Path) -> None:
+    """Demonstrate separate background and jacket colours with no external media."""
+    from krystallized.analysis import analyze_pcm
+    from krystallized.demo import loop
+    from krystallized.landscapes import landscape
+    from krystallized.media import Track
+    from krystallized.render import Renderer
+    from krystallized.template_pack import export_pack
+    layout = landscape("valley")
+    layout.fx.background_grade = {"hue": -48, "saturation": .72, "b": 1.28}
+    layout.fx.cover_grade = {"saturation": .45, "contrast": 1.08}
+    track = Track("Afterglow", "KrystallizeD Audio", None)
+    audio = analyze_pcm(loop()[::2].mean(axis=1))
+    view = Renderer(audio, track, layout, (640, 360))
+    try:
+        export_pack(layout, target, name="暮雾", author=PRODUCT, preview=view.frame(3.2))
+    finally:
+        view.close()
+
+
 def prepare_examples(folder: Path, sample_video: Path | None) -> None:
     folder.mkdir()
+    sample_pack(folder / PACK)
     for name in EXAMPLES:
         shutil.copy2(ROOT / "examples" / name, folder / name)
     for name in SCREENSHOTS:

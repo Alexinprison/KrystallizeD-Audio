@@ -90,7 +90,7 @@ jobs:
 
           内置 Python、FFmpeg、Beat This! 离线节拍检测和示例。可用同名 .sha256 文件核对下载结果。升级时请解压到新目录，避免混入旧文件。
 
-          5.0 导入歌曲后自动预分析。独立鼓轨可从「鼓轨」菜单手动导入，绘制鼓点请打开 MIDI 触发编辑器。发行包仅附带节拍检测模型。
+          5.1 可在模板库导入与分享 ZIP。导入歌曲后自动预分析。独立鼓轨可从「鼓轨」菜单手动导入，绘制鼓点请打开 MIDI 触发编辑器。发行包仅附带节拍检测模型。
 
           [源码运行说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md) · [单独下载节拍模型](https://github.com/$GITHUB_REPOSITORY/releases/tag/models-v1)
           EOF

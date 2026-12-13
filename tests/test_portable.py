@@ -131,6 +131,7 @@ class PortableTests(unittest.TestCase):
 
     def test_fresh_source_maps_docs_and_renders_the_sample(self):
         from krystallized.demo import MUSIC, DRUMS
+        from krystallized.template_pack import inspect_pack
         examples = self.out / "examples"
         assets = self.out / "app/krystallized/assets"
         assets.mkdir(parents=True)
@@ -149,6 +150,10 @@ class PortableTests(unittest.TestCase):
             self.assertTrue((examples / "Camera.mid").is_file())
             self.assertTrue(run.call_args.kwargs["check"])
         (examples / "Freestyle.mp4").touch()
+        info = inspect_pack(examples / build_windows.PACK)
+        self.assertEqual(info.name, "暮雾")
+        self.assertIsNotNone(info.preview)
+        self.assertEqual(info.assets, 0)
         build_windows.write_guides(self.out)
         guide = (self.out / "README.md").read_text(encoding="utf-8")
         start = (examples / "快速上手.md").read_text(encoding="utf-8")

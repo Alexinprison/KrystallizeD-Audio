@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .background import MEDIA, framing
+from .color_grade import compact
 from .composition import Element, MAX_LAYERS, read_element, relative_image
 from .effects import ALIGNS, THEMES, Effects
 
@@ -269,6 +270,12 @@ def save_layout(layout: Layout, path: Path) -> None:
     layout.fx.validate()
     config = asdict(layout)
     fx = config["fx"]
+    # Keep uncustomised templates readable by 5.0.
+    for name in ("cover_grade", "background_grade", "motion_grade"):
+        fx[name] = compact(fx[name])
+    for name in ("cover_grade", "background_grade", "motion_grade", "title_font", "artist_font"):
+        if not fx[name]:
+            del fx[name]
     if fx.get("midi_events"):
         # The legacy flat time list is reconstructed from the editable notes.
         fx.pop("midi_notes", None)

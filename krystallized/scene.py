@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 from .artwork import landscape
 from .background import VideoFrames, frame_media, framing
 from .camera_curve import MAX_ZOOM
+from .color_grade import grade_array, key as grade_key
 
 # The encoder also needs CPU time. Tiny OpenCV filters do poorly with a worker
 # per logical processor, particularly on Windows machines with many cores.
@@ -134,7 +135,7 @@ class Scene:
             source = self.video.frame(fx.image, seconds)
         crop = framing(fx) if fx.background in ("image", "video") else {}
         shade = fx.amount("vignette") if box else 0.
-        key = (box, palette, shade, tuple(crop.values()))
+        key = (box, palette, shade, tuple(crop.values()), grade_key(fx.background_grade))
         if self._plate_key == key and source is self._source:
             return
 
@@ -149,6 +150,8 @@ class Scene:
             if source is not None:
                 # Muted enough to keep white text readable on nearly white art.
                 field = field * .63 + .30 * _texture(source, box, self.size, crop)
+            if fx.background_grade:
+                field = np.clip(grade_array(field, fx.background_grade), 0, 255)
         self._vignette = 1 - .8 * shade * self._edge
         self._static = field * self._vignette[..., None]
         self._plate_key, self._source = key, source

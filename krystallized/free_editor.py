@@ -158,10 +158,20 @@ class LayerCommands:
                 set_media(item, *info)
             self.sync()
             return
+        if item.kind == "image" and reframe and item.image:
+            info = pick_background(self, "image", current=item, ratio=self.background_ratio(item))
+            if info:
+                self.remember()
+                item.style = "fill"
+                for key, value in info[2].items():
+                    setattr(item, key, value)
+                self.sync()
+            return
         name = self.image_pick()
         if name:
             self.remember()
             item.image = name
+            item.media_fit, item.media_x, item.media_y, item.media_zoom = "fill", .5, .5, 1.
             self.sync()
 
     def metadata(self):

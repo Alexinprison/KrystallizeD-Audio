@@ -789,7 +789,8 @@ class LayerInspector(QFrame):
                 self.controls[key].caption.setText(caption)
             self.pages.widget(0).verticalScrollBar().setValue(0)
         self.file.setText(" 导入图片或视频" if kind == "background" else " 选择图片")
-        self.reframe.setVisible(kind == "background" and item.style in ("image", "video") and bool(item.image))
+        self.reframe.setVisible(bool(item.image) and
+                                (kind == "image" or (kind == "background" and item.style in ("image", "video"))))
         self.file_name.setVisible(bool(item.image) and (kind == "image" or self.reframe.isVisibleTo(self.material)))
         self.file_name.setText(self.file_name.fontMetrics().elidedText(
             Path(item.image).name, Qt.TextElideMode.ElideMiddle, 210))

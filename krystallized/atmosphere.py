@@ -9,6 +9,7 @@ import numpy as np
 
 from .artwork import theme_art
 from .background import VideoFrames, frame_media, framing
+from .color_grade import grade_array, key as grade_key
 from .scene import _load_image
 from .stage_accents import EXTRA_COLORS, confetti, halo_grid, plate as tinted_plate
 
@@ -111,7 +112,8 @@ class Atmosphere:
         else:
             src = None
         crop = framing(fx) if fx.background in ("image", "video") else {}
-        key = (box, fx.theme, palette, id(src), fx.amount("vignette"), tuple(crop.values()))
+        key = (box, fx.theme, palette, id(src), fx.amount("vignette"), tuple(crop.values()),
+               grade_key(fx.background_grade))
         if self._key == key:
             return
         self._key, self._source = key, src
@@ -132,6 +134,8 @@ class Atmosphere:
             p = cv2.addWeighted(p, .17, cv2.cvtColor(grey, cv2.COLOR_GRAY2RGB), .83, 0)
         if box and palette in EXTRA_COLORS.values() and fx.background in ("cover", "gradient"):
             p = tinted_plate(p, _U, _V, palette)
+        if box:
+            p = grade_array(p, fx.background_grade)
         # Multi-scale radial integration of the actual artwork. One cache per
         # composition, unlike a per-frame stack of zoomed full HD frames.
         sums = np.zeros_like(p, np.float32)

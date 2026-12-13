@@ -22,8 +22,9 @@ def clock(seconds: float) -> str:
 def _load_font(family, size, weight, custom):
     if custom:
         try:
-            return ImageFont.truetype(custom, size)
-        except OSError:
+            if Path(custom).is_file():
+                return ImageFont.truetype(custom, size)
+        except (OSError, ValueError):
             pass
     suffix = "-Medium" if family == "IBMPlexMono" else "-Variable"
     suffix = {"GreatVibes": "-Regular", "Rajdhani": "-SemiBold",
@@ -188,8 +189,9 @@ def _label(img, box, text, title, fx, opacity, rise, scale, reveal, primary, acc
         return
     l, t, r, b = box
     unit = (b - t) / (80 if title else 46)
+    custom = fx.title_font if title else fx.artist_font
     line = _line(text, title, fx.font, r-l, b-t, 0 if title else fx.amount("tracking"),
-                 os.environ.get("KRYSTALLIZED_FONT"))
+                 custom or os.environ.get("KRYSTALLIZED_FONT"))
     visible = math.ceil(len(line[1]) * reveal)
     tile, margin = _sprite(line, visible, unit, title, fx.edge_style, fx.amount("text_edge"),
                            fx.amount("text_gradient") if title else 0,
