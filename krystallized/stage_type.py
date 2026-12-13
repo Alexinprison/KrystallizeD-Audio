@@ -136,8 +136,9 @@ def titles(img, boxes, track, c, duration, fx, primary, accent, ring, bpm):
         box = boxes[key]
         if not ring:
             _annotation(img,box,fx,primary,tag,title,opacity)
+        custom = getattr(fx, "title_font" if title else "artist_font", "")
         _label(img,box,getattr(track,key),title,style,opacity,rise,scale if title else 1.,
-               reveal,primary,accent)
+               reveal,primary,accent,custom)
     if "progress" in boxes:
         _timeline(img,boxes["progress"],c,duration,fx,primary,accent)
     if "cover" in boxes and not ring:
@@ -200,5 +201,7 @@ def overture(img, boxes, track, c, duration, fx, primary, accent, base):
             continue
         box = (w*.086,int(h*(center-height/2)),w*.914,int(h*(center+height/2)))
         size = .96+.065*p+.36*pull+.017*c.contact
-        _label(canvas,box,getattr(track,key),title,style,opacity,1-smooth(p/.5),size,1.,primary,accent)
+        custom = getattr(fx, "title_font" if title else "artist_font", "")
+        _label(canvas,box,getattr(track,key),title,style,opacity,1-smooth(p/.5),size,1.,
+               primary,accent,custom)
     return canvas

@@ -213,8 +213,10 @@ class SceneInspector(QFrame):
         self.section(source, "背景来源")
         self.choice(source, "background", BACKGROUNDS)
         source.addWidget(button("导入图片或视频", host.change_background, "background", kind="quiet", height=31))
-        self.reframe = button("重新裁剪", lambda: host.change_background(reframe=True), kind="quiet", height=31)
+        self.reframe = button("裁切背景", lambda: host.change_background(reframe=True), kind="quiet", height=31)
         source.addWidget(self.reframe)
+        source.addWidget(button("调色", lambda: host.open_color_editor("background"),
+                                "background", kind="quiet", height=31))
         self.source = label("", MUTED, 12)
         source.addWidget(self.source)
         self.free_hint = label("请在背景图层的「外观」中导入图片或视频。", MUTED, 12)
@@ -240,7 +242,15 @@ class SceneInspector(QFrame):
             widget.setPlaceholderText(name)
             widget.textEdited.connect(lambda value, k=key: host.set_text(k, value))
             page.addWidget(widget)
-        page.addWidget(button("更换封面", host.change_cover, "cover", kind="quiet", height=31))
+        cover_buttons = row(gap=8)
+        cover_buttons.addWidget(button("裁切封面", host.change_cover, "cover", kind="quiet", height=31))
+        cover_buttons.addWidget(button("重新裁切", lambda: host.change_cover(reframe=True),
+                                       "background", kind="quiet", height=31))
+        cover_buttons.addWidget(button("调色", lambda: host.open_color_editor("cover"),
+                                       "sliders", kind="quiet", height=31))
+        page.addLayout(cover_buttons)
+        page.addWidget(button("颜色与本地字体…", lambda: host.open_color_editor("cover"),
+                              "pencil", kind="quiet", height=31))
         self.section(page, "排版")
         self.choice(page, "font", FONTS, "标题字体")
         self.choice(page, "align", ALIGNS, "文字对齐")

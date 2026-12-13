@@ -68,6 +68,10 @@ class TemplateCommands:
     def template_menu(self):
         if self.busy:
             return
+        show = getattr(self, "show_library", None)
+        if callable(show) and getattr(self, "library_panel", None) is not None:
+            show()
+            return
         menu = QMenu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.addAction("从文件加载模板…", self.load_template)
@@ -102,6 +106,9 @@ class TemplateCommands:
     def begin_template(self, blank=False):
         """Edit a private draft. Cancelling restores even the undo/redo stacks."""
         if self.busy:
+            return
+        if blank and getattr(self, "workshop_panel", None) is not None:
+            self.show_workshop(blank=True)
             return
         self.pause()
         if self.editing:

@@ -23,6 +23,9 @@ htmlcov/
 *.zip
 *.7z
 
+# Bundled sample template packs
+!samples/*.zip
+
 # Local configuration and editor state
 .env
 .env.*

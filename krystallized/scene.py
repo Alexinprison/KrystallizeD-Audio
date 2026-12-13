@@ -1,4 +1,4 @@
-"""Time-addressable background, camera and light passes for the RGB scene.
+﻿"""Time-addressable background, camera and light passes for the RGB scene.
 
 Text is composited after these passes. Every animation samples the project clock,
 including shutter samples and grain, so a seek needs no preceding video frames.
@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 
 from .artwork import landscape
 from .background import VideoFrames, frame_media, framing
+from .color_grade import active as grade_active, grade_array, key as grade_key
 from .camera_curve import MAX_ZOOM
 
 # The encoder also needs CPU time. Tiny OpenCV filters do poorly with a worker
@@ -133,8 +134,9 @@ class Scene:
         elif box and fx.background == "video":
             source = self.video.frame(fx.image, seconds)
         crop = framing(fx) if fx.background in ("image", "video") else {}
+        grade = (getattr(fx, "background_grade", {}) if fx.background in ("image", "video", "cover") else {})
         shade = fx.amount("vignette") if box else 0.
-        key = (box, palette, shade, tuple(crop.values()))
+        key = (box, palette, shade, tuple(crop.values()), grade_key(grade))
         if self._plate_key == key and source is self._source:
             return
 
@@ -148,7 +150,10 @@ class Scene:
             field += light[..., None] * (np.asarray(palette[1], dtype=np.float32) - base)
             if source is not None:
                 # Muted enough to keep white text readable on nearly white art.
-                field = field * .63 + .30 * _texture(source, box, self.size, crop)
+                texture = _texture(source, box, self.size, crop)
+                if grade_active(grade):
+                    texture = grade_array(texture, grade)
+                field = field * .63 + .30 * texture
         self._vignette = 1 - .8 * shade * self._edge
         self._static = field * self._vignette[..., None]
         self._plate_key, self._source = key, source
@@ -282,3 +287,4 @@ class Scene:
         if grain:
             self._noise_layer(rgb, grain, int(seconds / fx.grain_period))
         return Image.fromarray(rgb)
+

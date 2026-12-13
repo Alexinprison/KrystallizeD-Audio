@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .background import MEDIA, framing
+from .color_grade import compact as compact_grade
 from .composition import Element, MAX_LAYERS, read_element, relative_image
 from .effects import ALIGNS, THEMES, Effects
 
@@ -269,6 +270,16 @@ def save_layout(layout: Layout, path: Path) -> None:
     layout.fx.validate()
     config = asdict(layout)
     fx = config["fx"]
+    # 整合版扩展字段为空时不写入，保持与上游 5.0 模板相同的外观。
+    for name in ("cover_grade", "background_grade", "motion_grade"):
+        value = compact_grade(fx.get(name))
+        if value:
+            fx[name] = value
+        else:
+            fx.pop(name, None)
+    for name in ("title_font", "artist_font"):
+        if not fx.get(name):
+            fx.pop(name, None)
     if fx.get("midi_events"):
         # The legacy flat time list is reconstructed from the editable notes.
         fx.pop("midi_notes", None)

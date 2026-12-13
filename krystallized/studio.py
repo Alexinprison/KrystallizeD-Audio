@@ -23,6 +23,7 @@ from .free_editor import LayerCanvas,LayerCommands
 from .free_widgets import LayerStack,LayerInspector
 from .sound_editor import SoundCommands
 from .background import MEDIA, VIDEO_EXTENSIONS, set_media
+from .color_grade import grade_image
 from .crop_dialog import pick_background
 from .catalog import make
 from .compositor import read_picture
@@ -232,7 +233,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
     def __init__(self, demo: Path | None = None, creative=True):
         super().__init__()
         setup(QApplication.instance())
-        self.setWindowTitle("KrystallizeD Audio")
+        self.setWindowTitle("KrystallizeD Audio × KrysForge")
         self.setAcceptDrops(True)
         self.setMinimumSize(760, 480)
         screen = self.screen().availableGeometry()
@@ -264,6 +265,12 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         self.bind()
         self.timeline.load(self.song.analysis, reset=True)
         self.sync()
+        try:
+            from krys_integration import install as install_krys_integration
+            install_krys_integration(self)
+        except Exception:
+            import traceback
+            traceback.print_exc()
 
     @property
     def duration(self):
@@ -294,7 +301,7 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         top.addSpacing(9)
         self.open_button = button("导入音频", self.open_dialog, "import", "导入音频  Ctrl+O", "quiet")
         top.addWidget(self.open_button)
-        self.library_button = button("模板库  ▾", self.template_menu, "template", "内置模板、我的模板和加载文件")
+        self.library_button = button("模板库", self.template_menu, "template", "在主编辑器内打开模板库")
         top.addWidget(self.library_button)
         top.addWidget(button("保存模板", self.save_template, "save", "保存模板  Ctrl+S"))
         top.addStretch()
@@ -623,9 +630,11 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
         for item, text in ((self.track_name, track.title), (self.track_artist, track.artist)):
             item.setText(item.fontMetrics().elidedText(text or "—", Qt.TextElideMode.ElideRight, width))
             item.setToolTip(text)
-        key = (id(track.cover), self.scene.fx.theme)
+        grade = getattr(self.scene.fx, "cover_grade", {})
+        key = (id(track.cover), self.scene.fx.theme, tuple(sorted(grade.items())))
         if key != self._cover:
             source = track.cover or theme_art(self.scene.fx.theme)
+            source = grade_image(source, grade)
             self.thumb.setIcon(QIcon(QPixmap.fromImage(pil_image(ImageOps.fit(source, (100, 100))))))
             self._cover = key
         self.tempo_label()
@@ -790,16 +799,83 @@ class Studio(TemplateCommands,LayerCommands,SoundCommands,QMainWindow):
             self._render_key = None
         self.sync()
 
-    def change_cover(self):
-        name, _ = QFileDialog.getOpenFileName(self, "更换封面", "", PICTURES)
-        if name:
+    def open_color_editor(self, target="cover"):
+        """整合版：封面 / 背景 / 画面调色与本地字体。"""
+        if self.busy:
+            return
+        try:
+            from krys_integration.color_font import edit_color_font
+            edit_color_font(self, target)
+        except Exception as exc:
+            QMessageBox.warning(self, "颜色与字体", str(exc))
+
+    def show_editor(self):
+        """回到主编辑页。"""
+        stack = getattr(self, "main_stack", None)
+        shell = getattr(self, "editor_shell", None)
+        if stack is not None and shell is not None:
+            self.pause()
+            stack.setCurrentWidget(shell)
+
+    def show_library(self):
+        """在主窗口内打开模板库页，而不是弹出菜单或新窗口。"""
+        stack = getattr(self, "main_stack", None)
+        panel = getattr(self, "library_panel", None)
+        if stack is None or panel is None:
+            return
+        self.pause()
+        panel.refresh()
+        stack.setCurrentWidget(panel)
+
+    def show_workshop(self, blank=False, template=None):
+        """在主窗口内嵌入模板工坊。"""
+        stack = getattr(self, "main_stack", None)
+        panel = getattr(self, "workshop_panel", None)
+        if stack is None or panel is None:
+            return
+        try:
+            import tkinter  # noqa: F401
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "模板工坊",
+                "当前 Python 没有 Tkinter，内嵌模板工坊无法启动。\n\n"
+                f"{exc}")
+            return
+        self.pause()
+        stack.setCurrentWidget(panel)
+        panel.start(blank=blank, template=template)
+
+    def change_cover(self, reframe=False):
+        if self.busy or self.song is None:
+            return
+        self.pause()
+        name = ""
+        if reframe and self.song.track.cover is not None:
+            cover = self.song.track.cover
+        else:
+            name, _ = QFileDialog.getOpenFileName(self, "更换封面", "", PICTURES)
+            if not name:
+                return
             try:
                 cover = load_cover(Path(name))
-                self.remember()
-                self.song.track.cover = cover
-                self.sync()
             except ValueError as exc:
                 QMessageBox.warning(self, "封面错误", str(exc))
+                return
+        try:
+            from krys_integration.cover_crop import crop_cover
+            cropped = crop_cover(self, cover, name or "当前封面")
+            if cropped is None:
+                return
+            cover = cropped
+        except ImportError:
+            # 没有整合模块时保留原版的直接更换行为。
+            pass
+        except Exception as exc:
+            QMessageBox.warning(self, "封面裁切", str(exc))
+            return
+        self.remember()
+        self.song.track.cover = cover
+        self.sync()
 
     def output_scene(self):
         scene = copy.deepcopy(self.scene)

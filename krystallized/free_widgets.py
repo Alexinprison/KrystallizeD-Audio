@@ -641,7 +641,7 @@ class LayerInspector(QFrame):
         page.addWidget(self.info)
         self.file = button("选择图片", self.host.choose_image, "import", kind="quiet", size=15)
         page.addWidget(self.file)
-        self.reframe = button("重新裁剪", lambda: self.host.choose_image(reframe=True), kind="quiet")
+        self.reframe = button("裁切背景", lambda: self.host.choose_image(reframe=True), kind="quiet")
         page.addWidget(self.reframe)
         self.file_name = label("", MUTED, 11)
         self.file_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)

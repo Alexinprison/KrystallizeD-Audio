@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from .analysis import Analysis
+from .color_grade import active as grade_active, grade_image, key as grade_key
 from .response import BeatProgram
 from .artwork import landscape, theme_art
 from .concert import Stage
@@ -118,8 +119,12 @@ class Renderer:
         width, height = max(2,round(dw*shrink)), max(2,round(dh*shrink))
         ring = self.layout.mode == "ring"
         source = source or self.track.cover or landscape()
-        key = (id(source), width, height, ring, stretch, self.layout.fx.theme)
+        grade = getattr(self.layout.fx, "cover_grade", {})
+        key = (id(source), width, height, ring, stretch, self.layout.fx.theme,
+               grade_key(grade))
         if self._cover_key != key:
+            if grade_active(grade):
+                source = grade_image(source, grade)
             art = ImageOps.fit(source, (width, height), method=Image.Resampling.LANCZOS)
             mask = Image.new("L", (width*2, height*2))
             draw = ImageDraw.Draw(mask)
@@ -180,6 +185,9 @@ class Renderer:
             img = grade(self._draw_frame(seconds), self.layout.fx)
         finally:
             self.layout = original
+        motion = getattr(original.fx, "motion_grade", {})
+        if grade_active(motion):
+            img = grade_image(img, motion)
         if original.fx.safe_area_debug:
             _guides(img)
         return img
