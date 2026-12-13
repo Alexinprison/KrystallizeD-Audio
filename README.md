@@ -82,7 +82,7 @@
 要求 Python 3.10+，推荐 3.12/3.13。模板工坊需要带 Tkinter 的 Python（python.org 安装器默认包含）。
 
 ```bat
-git clone https://github.com/RtTriangleQwQ/KrystallizeD-Audio.git
+git clone https://github.com/Alexinprison/KrystallizeD-Audio.git
 cd KrystallizeD-Audio
 run_integrated.bat
 ```
@@ -177,7 +177,3 @@ python -m unittest discover -s tests
 示例模板包素材由程序绘制，不含第三方图片。
 
 上游版权与历史说明见 [LICENSE](LICENSE)、[README.upstream.md](README.upstream.md)。
-
-
-
-

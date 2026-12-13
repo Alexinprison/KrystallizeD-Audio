@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PYTHON = "3.12.15"
+PYTHON = "3.12.13"
 TARGET = f"cpython-{PYTHON}-windows-x86_64-none"
 SITE = Path("Lib/site-packages")
 
@@ -61,10 +61,13 @@ def _include_python(path: Path) -> bool:
     if len(path.parts) == 1:
         return path.name in {"python.exe", "pythonw.exe", "BUILD", "LICENSE.txt"} or path.suffix == ".dll"
     folder, name, *_ = path.parts
+    if folder == "tcl":
+        # Tcl/Tk scripts required by the embedded KrysForge workshop.
+        return True
     if folder == "Lib":
         return name not in {"site-packages", "ensurepip", "venv", "idlelib", "test",
-                            "tkinter", "turtledemo", "lib2to3"}
-    return folder == "DLLs" and not name.startswith(("_test", "_ctypes_test", "_tkinter", "tk86", "tcl86"))
+                            "turtledemo", "lib2to3"}
+    return folder == "DLLs" and not name.startswith(("_test", "_ctypes_test"))
 
 
 def _copy_tree(source: Path, dest: Path, include) -> None:
@@ -78,7 +81,10 @@ def _copy_tree(source: Path, dest: Path, include) -> None:
 
 def verify_runtime(runtime: Path) -> None:
     for name in ["python.exe", "pythonw.exe", "python312.dll", "python312._pth",
-                 "Lib/encodings/__init__.py", "DLLs/_ctypes.pyd", "msvcp140.dll", "msvcp140_1.dll"]:
+                 "Lib/encodings/__init__.py", "Lib/tkinter/__init__.py",
+                 "DLLs/_ctypes.pyd", "DLLs/_tkinter.pyd", "DLLs/tk86t.dll",
+                 "DLLs/tcl86t.dll", "tcl/tk8.6/tk.tcl", "tcl/tcl8.6/init.tcl",
+                 "msvcp140.dll", "msvcp140_1.dll"]:
         if not (runtime / name).is_file():
             raise RuntimeError(f"Missing Python runtime file {name}")
     libs = runtime / SITE
@@ -100,7 +106,7 @@ def _assemble(runtime: Path, python: Path, wheels: Path) -> None:
         for dll in (wheels / "shiboken6").glob(pattern):
             shutil.copyfile(dll, runtime / dll.name)
     (runtime / "python312._pth").write_text(
-        ".\nDLLs\nLib\nLib/site-packages\n", encoding="ascii")
+        ".\nDLLs\nLib\nLib/site-packages\n..\\app\n", encoding="ascii")
     for license_name in ("Qt-LGPL-3.txt", "FFmpeg-GPL-3.txt"):
         shutil.copyfile(ROOT / "tools" / license_name, runtime / license_name)
     (runtime / "NOTICE.md").write_text(
@@ -146,3 +152,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     build_runtime(args.runtime)
     print(args.runtime.resolve())
+
